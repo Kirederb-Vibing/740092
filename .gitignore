@@ -1,0 +1,8 @@
+/target
+/scratch
+/data
+.env
+__pycache__
+/.cache
+/PocketKit*.zip
+/PocketKit*.tar.gz

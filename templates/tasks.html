@@ -1,0 +1,25 @@
+{% macro taskrow(a) %}
+<div class="row task {% if a.done %}completed{% endif %}" data-id="{{ a.id }}" data-list="{{ a.list }}" data-priority="{{ a.priority }}" data-deadline="{{ a.deadline }}">
+<button class="plain" data-do="toggle" aria-label="{{ crate::t("done") }}" aria-pressed="{{ a.done }}"><span class="tick">{% if a.done %}{% call icon("check") %}{% endif %}</span></button>
+<button class="entry" data-do="task"><span class="truncate">{{ a.body }}</span>
+{% if page!="tasks" || !a.deadline.is_empty() %}<small>{% if page!="tasks" %}{{ a.name }} {% endif %}<time data-day="{{ a.deadline }}"></time></small>{% endif %}</button>
+{% if a.priority>0 %}<span class="priority">{% if a.priority==2 %}{{ crate::t("high") }}{% else %}{{ crate::t("medium") }}{% endif %}</span>{% endif %}
+</div>
+{% endmacro %}
+{% if page=="tasks" %}
+<header class="controls"><label class="inline"><input type="checkbox" id="hide-done">{{ crate::t("hideDone") }}</label><button data-do="list">{% call icon("plus") %}{{ crate::t("newList") }}</button></header>
+{% for l in lists %}
+<section class="card" data-list="{{ l.id }}">
+<header><h2 class="truncate">{{ l.name }}</h2>
+{% if l.uid==user.id %}<button data-do="invite" data-first="{{ loop.first }}" data-members="{{ l.members }}">{% call icon("user") %}{{ crate::t("share") }}</button>{% else %}<small>{{ crate::t("shared") }}</small>{% endif %}
+{% call button("task","plus","newTask") %}</header>
+{% for a in tasks %}{% if a.list==l.id %}{% call taskrow(a) %}{% endif %}{% endfor %}
+<div class="empty list-empty">{{ crate::t("noTasks") }}</div>
+</section>
+{% endfor %}
+{% else %}
+<section class="card">
+{% call panel("openTasks","circle","tasks") %}
+{% for a in tasks %}{% call taskrow(a) %}{% else %}{% call empty("noTasks") %}{% endfor %}
+</section>
+{% endif %}

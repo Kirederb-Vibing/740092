@@ -1,0 +1,62 @@
+CREATE TABLE users (
+ id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+ hash TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
+ quota INTEGER NOT NULL, cap INTEGER NOT NULL
+);
+CREATE TABLE sessions (
+ token TEXT PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users, expires INTEGER NOT NULL
+);
+CREATE TABLE notes (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL REFERENCES users,
+ title TEXT NOT NULL, body TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+ updated INTEGER NOT NULL DEFAULT (unixepoch()), version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX note_owner ON notes(uid, pinned, updated);
+CREATE TABLE lists (
+ id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users, name TEXT NOT NULL
+);
+CREATE TABLE members (
+ list INTEGER REFERENCES lists ON DELETE CASCADE, uid INTEGER REFERENCES users, PRIMARY KEY(list,uid)
+);
+CREATE VIEW access AS SELECT id AS list, uid FROM lists UNION SELECT list,uid FROM members;
+CREATE TABLE tasks (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, list INTEGER NOT NULL REFERENCES lists ON DELETE CASCADE,
+ body TEXT NOT NULL, deadline TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 0,
+ done INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX task_list ON tasks(list);
+CREATE TABLE items (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL REFERENCES users,
+ kind TEXT NOT NULL CHECK(kind IN ('clip','link','user','request','code')),
+ body TEXT NOT NULL DEFAULT '', path TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+ size INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch()),
+ token TEXT UNIQUE, recipient INTEGER REFERENCES users, hash TEXT NOT NULL DEFAULT '',
+ once INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
+ code TEXT UNIQUE, claim TEXT UNIQUE, approved INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX item_owner ON items(uid,kind);
+CREATE INDEX item_recipient ON items(recipient);
+CREATE INDEX item_path ON items(path);
+CREATE INDEX item_expiry ON items(expires);
+CREATE TABLE tickets (
+ token TEXT PRIMARY KEY, item INTEGER NOT NULL REFERENCES items ON DELETE CASCADE,
+ expires INTEGER NOT NULL
+);
+CREATE TABLE trash (path TEXT PRIMARY KEY);
+CREATE TRIGGER discard AFTER DELETE ON items WHEN old.path != ''
+ AND NOT EXISTS(SELECT 1 FROM items WHERE path=old.path)
+ BEGIN INSERT OR IGNORE INTO trash VALUES(old.path); END;
+CREATE TABLE shortcuts (
+ id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users, name TEXT NOT NULL,
+ url TEXT NOT NULL, icon TEXT NOT NULL, position INTEGER NOT NULL, global INTEGER NOT NULL
+);
+CREATE TABLE snippets (id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users, title TEXT NOT NULL, body TEXT NOT NULL);
+CREATE TABLE activity (id INTEGER PRIMARY KEY, uid INTEGER NOT NULL REFERENCES users, action TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE INDEX activity_owner ON activity(uid,id);
+CREATE VIEW storage AS
+ SELECT uid,size AS bytes FROM items
+ UNION ALL SELECT uid,length(CAST(body || title AS BLOB)) FROM notes
+ UNION ALL SELECT uid,length(CAST(body || title AS BLOB)) FROM snippets
+ UNION ALL SELECT lists.uid,length(CAST(tasks.body AS BLOB)) FROM tasks JOIN lists ON lists.id=tasks.list
+ UNION ALL SELECT uid,length(CAST(name AS BLOB)) FROM lists
+ UNION ALL SELECT uid,length(CAST(name || url AS BLOB)) FROM shortcuts;

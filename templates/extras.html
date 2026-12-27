@@ -1,0 +1,46 @@
+{% if page=="clipboard" || page=="search" %}
+<section class="card"><header><h2>{% call icon("clipboard") %}{{ crate::t("clipboard") }}</h2>{% call button("refresh","refresh","refresh") %}</header>
+{% for i in items %}
+<div class="row clip" data-id="{{ i.id }}" data-body="{{ i.body }}" data-file="{{ i.name }}" data-size="{{ i.size }}" data-expires="{{ i.expires }}">
+<button class="entry" data-do="viewClip"><strong class="truncate">{{ i.label() }}</strong><small>{{ crate::t("expires") }} <time data-date="{{ i.expires }}"></time></small></button>
+{% call button("copy","copy","copy") %}
+{% if i.path.is_empty() %}{% call button("download","receive","download") %}
+{% else %}<a class="plain" href="/clip/{{ i.id }}" aria-label="{{ crate::t("download") }}">{% call icon("receive") %}</a>{% endif %}
+{% call button("toNote","note","toNote") %}
+{% call button("shareClip","send","share") %}
+{% call button("revoke","trash","delete") %}
+</div>
+{% else %}{% call empty("noClips") %}{% endfor %}
+</section>
+{% endif %}
+{% if page=="shares" %}
+<section class="card"><header><h2>{% call icon("swap") %}{{ crate::t("active") }}</h2></header>
+{% for i in items %}
+<div class="row" data-id="{{ i.id }}" data-kind="{{ i.kind }}" data-key="{{ i.key() }}" data-code="{{ i.number() }}" data-locked="{{ !i.hash.is_empty() }}" data-expires="{{ i.expires }}">
+<button class="entry" data-do="{% if i.uid!=user.id %}take{% else %}detail{% endif %}">
+<strong class="truncate">{% if i.uid!=user.id %}{{ crate::t("incoming") }}{% else %}{{ i.label() }}{% endif %}</strong>
+<small>{{ crate::t(&i.kind) }} · <time data-date="{{ i.expires }}"></time>{% if i.once %} · {{ crate::t("once") }}{% endif %}</small></button>
+{% if i.uid==user.id %}{% if i.kind=="link" || i.kind=="request" %}{% call button("copyLink","link","copyLink") %}{% endif %}{% call button("revoke","trash","revoke") %}
+{% else %}{% call button("take","receive","get") %}{% endif %}
+</div>
+{% else %}{% call empty("noShares") %}{% endfor %}
+</section>
+{% endif %}
+{% if page=="tools" %}
+<div class="actions tools"><button data-do="qr">{% call icon("qr") %}{{ crate::t("qr") }}</button><button data-do="calc">{% call icon("calc") %}{{ crate::t("calc") }}</button></div>
+<section class="card"><header><h2>{{ crate::t("snippets") }}</h2>{% call button("snippet","plus","newSnippet") %}</header>
+{% for s in snippets %}
+<div class="row" data-id="{{ s.id }}" data-body="{{ s.body }}" data-title="{{ s.title }}"><button class="entry" data-do="snippet"><strong class="truncate">{{ s.title }}</strong><small class="truncate">{{ s.body }}</small></button>{% call button("copy","copy","copy") %}</div>
+{% else %}{% call empty("noSnippets") %}{% endfor %}</section>
+{% endif %}
+{% if page=="admin" %}
+<section class="card" id="users" data-cap="{{ cap }}" data-quota="{{ quota }}">
+{% for u in users %}
+<div class="row" data-id="{{ u.id }}" data-cap="{{ u.cap/1048576 }}" data-quota="{{ u.quota/1048576 }}">
+<div class="entry"><strong class="truncate">{{ u.name }}</strong><small>{% if u.disabled %}{{ crate::t("disabled") }}{% else if u.admin %}{{ crate::t("administrator") }}{% else %}{{ crate::t("user") }}{% endif %}</small></div>
+{% call button("limits","storage","limits") %}{% call button("reset","key","reset") %}
+{% if u.id!=user.id %}<button data-do="{% if u.disabled %}enable{% else %}disable{% endif %}">{% if u.disabled %}{{ crate::t("enable") }}{% else %}{{ crate::t("disable") }}{% endif %}</button>{% endif %}
+</div>
+{% endfor %}
+</section>
+{% endif %}

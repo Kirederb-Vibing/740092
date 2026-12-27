@@ -1,0 +1,149 @@
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#{{ name }}"></use></svg>{% endmacro %}
+{% macro logo() %}<a class="brand" href="/"><img src="/static/logo.svg" alt="" width="34" height="34">PocketKit</a>{% endmacro %}
+{% macro button(action,icon,label) %}<button type="button" class="plain" data-do="{{ action }}" title="{{ crate::t(label) }}" aria-label="{{ crate::t(label) }}">{% call icon(icon) %}</button>{% endmacro %}
+{% macro add(action,label) %}<button class="primary" data-do="{{ action }}">{% call icon("plus") %}{{ crate::t(label) }}</button>{% endmacro %}
+{% macro empty(msg) %}<div class="empty">{{ crate::t(msg) }}</div>{% endmacro %}
+{% macro actions() %}
+<div class="actions">
+{% for (action,desc) in [("send","sendHint"),("receive","receiveHint")] %}
+<button class="{{ action }}" data-do="{{ action }}"><span class="tile">{% call icon(action) %}</span><span>{{ crate::t(action) }}<small>{{ crate::t(desc) }}</small></span>{% call icon("right") %}</button>
+{% endfor %}
+</div>
+{% endmacro %}
+{% macro panel(title,icon,path) %}
+<header><h2>{% call icon(icon) %}{{ crate::t(title) }}</h2><a href="/{{ path }}">{{ crate::t("seeAll") }}{% call icon("right") %}</a></header>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2563eb"><title>{{ self.title() }} · PocketKit</title>
+<link rel="icon" href="/static/logo.svg"><link rel="apple-touch-icon" href="/static/192.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="stylesheet" href="/static/app.css">
+<script defer src="/static/da.js"></script><script defer src="/static/app.js"></script>
+</head>
+<body data-page="{{ page }}" data-admin="{{ user.admin }}">
+{% if user.id==0 %}
+<main class="guest">
+<div class="guest-wrap">
+{% call logo() %}
+<section class="auth card">
+{% if page=="login" || page=="setup" %}
+
+<h1>{% if page=="setup" %}{{ crate::t("setup") }}{% else %}{{ crate::t("welcome") }}{% endif %}</h1>
+<p>{% if page=="setup" %}{{ crate::t("setupIntro") }}{% else %}{{ crate::t("loginIntro") }}{% endif %}</p>
+<form method="post" data-form="auth">
+{% if page=="setup" %}
+<label>{{ crate::t("setupKey") }}<span class="field">{% call icon("key") %}<input required name="setup" type="password" placeholder="{{ crate::t("keyHint") }}" autocomplete="off"></span></label>
+{% endif %}
+<label>{{ crate::t("username") }}<span class="field">{% call icon("user") %}<input required name="name" autocomplete="username" autocapitalize="off" maxlength="40"></span></label>
+<label>{{ crate::t("password") }}<span class="field">{% call icon("lock") %}<input required name="password" type="password" {% if page=="setup" %}minlength="10" autocomplete="new-password" placeholder="{{ crate::t("passwordHint") }}"{% else %}autocomplete="current-password"{% endif %}>{% call button("eye","eye","showPassword") %}</span></label>
+<button class="primary">{{ self.title() }}{% call icon("arrow") %}</button>
+</form>
+{% if page!="setup" %}<a class="center" href="/receive">{% call icon("receive") %}{{ crate::t("receiveCode") }}</a>{% endif %}
+{% else %}
+<div id="public" data-key="{{ key }}" data-kind="{{ kind }}" data-locked="{{ locked }}" data-check="{{ check }}">
+<h1>{{ self.title() }}</h1>
+{% if kind=="missing" %}<p>{{ crate::t("missing") }}</p>{% endif %}
+</div>
+{% endif %}
+</section>
+<div class="foot">{% call icon("lock") %}{{ crate::t("private") }}</div>
+</div>
+</main>
+{% else %}
+<aside>
+{% call logo() %}
+<nav aria-label="{{ crate::t("menu") }}">
+{% for (name,ic,url) in self.navigation() %}
+<a href="{{ url }}" {% if page==name %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>
+{% endfor %}
+</nav>
+<div class="storage"><h3>{% call icon("storage") %}{{ crate::t("storage") }}</h3>
+<progress max="100" value="{{ self.percent() }}"></progress>
+<small><span data-bytes="{{ used }}"></span> {{ crate::t("of") }} <span data-bytes="{{ user.quota }}"></span></small></div>
+</aside>
+<div class="shell">
+<div class="top">
+<div class="mobile">{% call logo() %}</div>
+<form role="search" action="/search">{% call icon("search") %}<input type="search" aria-label="{{ crate::t("search") }}" name="q" value="{{ q }}" maxlength="150" placeholder="{{ crate::t("searchHint") }}"><kbd>⌘ K</kbd></form>
+<div class="mobile">{% call button("search","search","search") %}</div>
+<a class="plain bell" href="/shares" aria-label="{{ crate::t("incoming") }}">{% call icon("bell") %}{% if counts.3>0 %}<i></i>{% endif %}</a>
+<button class="profile" data-do="profile"><span class="avatar">{{ self.initial() }}</span><span>{{ user.name }}</span>{% call icon("down") %}</button>
+</div>
+<main class="content">
+<header class="heading"><h1>{{ self.title() }}</h1>
+{% match page.as_str() %}
+{% when "home" %}<div class="date">{% call icon("calendar") %}<time id="today"></time></div>
+{% when "notes" %}{% call add("note","newNote") %}
+{% when "tasks" %}{% call add("task","newTask") %}
+{% when "clipboard" %}{% call add("clip","newClip") %}
+{% when "shortcuts" %}{% call add("shortcut","newShortcut") %}
+{% when "admin" %}{% call add("user","newUser") %}
+{% when "shares" %}{% call button("refresh","refresh","refresh") %}
+{% when "search" %}<span class="truncate">{{ q }}</span>
+{% else %}{% endmatch %}
+</header>
+{% if page=="home" || page=="shares" %}{% call actions() %}{% endif %}
+{% if page=="home" %}
+<form method="post" class="quick card" data-form="quick">
+{% call icon("compose") %}
+<input name="body" aria-label="{{ crate::t("quick") }}" placeholder="{{ crate::t("quick") }}" required>
+<div class="quick-type"><select name="kind" aria-label="{{ crate::t("via") }}">
+{% for k in ["note","task","clip"] %}<option value="{{ k }}">{{ crate::t(k) }}</option>{% endfor %}
+</select>{% call icon("down") %}</div>
+<button class="primary plain" aria-label="{{ crate::t("add") }}">{% call icon("up") %}</button>
+</form>
+<div class="short">
+{% for (k,ic,n) in self.shortcuts() %}
+<a href="/{{ k }}" class="card {{ k }}"><span class="tile">{% call icon(ic) %}</span>{{ crate::t(k) }}<span class="count">{{ n }}</span>{% call icon("right") %}</a>
+{% endfor %}
+</div>
+{% endif %}
+<div class="{% if page=="home" %}columns{% else %}stack{% endif %}">
+{% if page=="tasks" || page=="home" || page=="search" %}{% include "tasks.html" %}{% endif %}
+{% if page=="notes" || page=="home" || page=="search" %}
+<section class="card">
+{% if page=="home" %}{% call panel("pinned","pin","notes") %}{% else %}<header><h2>{% call icon("note") %}{{ crate::t("notes") }}</h2><span class="count">{{ notes.len() }}</span></header>{% endif %}
+{% for n in notes %}
+<div class="row" data-id="{{ n.id }}" data-version="{{ n.version }}" data-pinned="{{ n.pinned }}">
+<button data-do="note" class="entry"><strong class="truncate" data-title="{{ n.title }}">{% if n.title.is_empty() %}{% if n.body.is_empty() %}{{ crate::t("untitled") }}{% else %}{{ n.body }}{% endif %}{% else %}{{ n.title }}{% endif %}</strong><small class="truncate" data-body="{{ n.body }}">{% if !n.title.is_empty() %}{{ n.body }}{% else %}<time data-date="{{ n.updated }}"></time>{% endif %}</small></button>
+{% if n.pinned %}{% call button("pin","pin","unpin") %}{% else %}{% call button("pin","pin","pin") %}{% endif %}
+{% if page!="home" %}{% call button("snapshot","send","snapshot") %}{% endif %}
+</div>
+{% else %}
+{% if page=="home" %}{% call empty("noPins") %}{% else %}{% call empty("noNotes") %}{% endif %}
+{% endfor %}
+</section>
+{% endif %}
+{% if page=="home" %}
+<section class="card"><header><h2>{% call icon("clock") %}{{ crate::t("recent") }}</h2></header>
+{% for r in recent %}
+<div class="row activity"><span class="truncate">{{ r.event() }}{% if !r.label.is_empty() %} · {{ r.label }}{% endif %}</span><small><time data-ago="{{ r.created }}"></time></small></div>
+{% else %}{% call empty("noActivity") %}{% endfor %}
+</section>
+{% endif %}
+{% if page=="shortcuts" || page=="home" %}
+<section class="card"><header><h2>{% call icon("grid") %}{{ crate::t("shortcuts") }}</h2>{% call button("shortcut","plus","newShortcut") %}</header>
+{% for l in links %}
+<div class="row" data-id="{{ l.id }}" data-position="{{ l.position }}" data-global="{{ l.global }}" data-icon="{{ l.icon }}">
+<a class="external" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{% call icon(l.icon) %}<span class="truncate">{{ l.name }}</span>{% call icon("out") %}</a>
+{% if l.uid==user.id %}{% call button("shortcut","pen","edit") %}{% endif %}</div>
+{% else %}{% call empty("noLinks") %}{% endfor %}</section>
+{% endif %}
+{% include "extras.html" %}
+</div>
+</main>
+</div>
+<nav class="bottom">
+{% for (name,ic,url) in self.navigation() %}
+{% if name!="tools" && name!="shortcuts" && name!="shares" %}<a href="{{ url }}" {% if page==name %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>{% endif %}
+{% endfor %}
+<button data-do="more">{% call icon("more") %}{{ crate::t("more") }}</button>
+</nav>
+<button class="fab primary" aria-label="{{ crate::t("new") }}" data-do="new">{% call icon("plus") %}</button>
+<template id="lists">{% for l in lists %}<option value="{{ l.id }}">{{ l.name }}</option>{% endfor %}</template>
+{% endif %}
+<dialog aria-labelledby="modal-heading"></dialog><div class="toast" role="status" hidden></div>
+</body></html>
