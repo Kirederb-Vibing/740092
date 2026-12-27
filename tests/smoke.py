@@ -52,12 +52,12 @@ def run(data):
     a,b,g=client(),client(),client()
     assert 'Opret administrator' in a.get('/').text
     assert httpx.post(url+'/api/auth',trust_env=False).status_code==403
-    post(a,'auth','setup',name='anna',password=password,setup='wrong',status=403)
-    post(a,'auth','setup',name='anna',password=password,setup=secret)
+    post(a,'auth','setup',name='owner',password=password,setup='wrong',status=403)
+    post(a,'auth','setup',name='owner',password=password,setup=secret)
     post(g,'auth','setup',name='other',password=password,setup=secret,status=403)
-    post(a,'account','user',name='bo',password=password,quota=2,cap=1)
-    post(b,'auth','login',name='bo',password='wrong',status=403)
-    post(b,'auth','login',name='bo',password=password)
+    post(a,'account','user',name='member',password=password,quota=2,cap=1)
+    post(b,'auth','login',name='member',password='wrong',status=403)
+    post(b,'auth','login',name='member',password=password)
     post(b,'account','disable',id=1,status=403)
     assert b.get('/admin').status_code==403
     assert g.get('/notes').status_code==303
@@ -84,12 +84,12 @@ def run(data):
     assert 'secret' in post(g,'share','take',key=snap['key'])['body']
     lid=post(a,'edit','list',title='Team')['id']
     post(b,'edit','task',list=lid,body='No',status=404)
-    post(a,'edit','invite',id=lid,title='bo')
+    post(a,'edit','invite',id=lid,title='member')
     post(a,'edit','lines',id=n['id'],list=lid)
     assert 'Second' in b.get('/tasks').text
     task=post(b,'edit','task',body='Do this',list=lid,deadline='2029-01-02')
     post(a,'edit','toggle',id=task['id'])
-    post(a,'edit','remove',id=lid,title='bo')
+    post(a,'edit','remove',id=lid,title='member')
     post(b,'edit','toggle',id=task['id'],status=404)
     print('PASS authentication, CSRF, isolation, notes, snapshots, lists')
     clip=item(a,'clip',file=b'private file')
@@ -101,7 +101,7 @@ def run(data):
     big=item(a,file=b'x'*1048576)
     item(a,file=b'x'*1048576,status=507)
     post(a,'share','revoke',id=big['id'])
-    limited=item(a,'user',recipient='bo',body='message')
+    limited=item(a,'user',recipient='member',body='message')
     post(g,'share','take',key=limited['key'],status=404)
     assert post(b,'share','take',key=limited['key'])['body']=='message'
     link=item(a,password='pw',once=True,clip=clip['id'])
@@ -147,16 +147,16 @@ def run(data):
     assert 'Second' in a.get('/notes').text
     post(a,'account','reset',id=2,password=password)
     assert b.get('/tasks').status_code==303
-    post(b,'auth','login',name='bo',password=password)
+    post(b,'auth','login',name='member',password=password)
     post(a,'account','disable',id=2)
     assert b.get('/tasks').status_code==303
-    post(b,'auth','login',name='bo',password=password,status=403)
-    post(g,'auth','login',name='anna',password=password)
+    post(b,'auth','login',name='member',password=password,status=403)
+    post(g,'auth','login',name='owner',password=password)
     post(a,'account','all')
     assert g.get('/notes').status_code==303
     for _ in range(7):
-        post(g,'auth','login',name='anna',password='x'*513,status=400)
-    post(g,'auth','login',name='anna',password=password,status=429)
+        post(g,'auth','login',name='owner',password='x'*513,status=400)
+    post(g,'auth','login',name='owner',password=password,status=429)
     print('PASS expiry, cleanup, restart persistence, password reset, disabled user, session revocation and login throttle')
 
 if __name__=='__main__':

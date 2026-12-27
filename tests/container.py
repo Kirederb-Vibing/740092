@@ -12,10 +12,10 @@ os.environ['QUOTA_MB']='30'
 os.environ['UPLOAD_MB']='10'
 project='pktest'+suffix
 url='http://127.0.0.1:39125'
-# Only change the host port and image tag for this disposable project.
+# Keep the deployment configuration and isolate the test port.
 tempdir=tempfile.TemporaryDirectory()
 compose=Path(tempdir.name)/'deploy.yaml'
-compose.write_text(Path('compose.yaml').read_text().replace('build: .','').replace(':8080:8080',':39125:8080'))
+compose.write_text(Path('compose.yaml').read_text().replace(':8080:8080',':39125:8080'))
 def dc(*args,body=None):
     return subprocess.check_output(['docker','compose','-f',str(compose),'-p',project,*args],input=body)
 c=httpx.Client(base_url=url,headers={'X-PocketKit':'1'},trust_env=False)
@@ -34,7 +34,7 @@ def down():
     dc('down','-v')
 try:
     up()
-    r=c.post('/api/auth',json=dict(op='setup',name='anna',password=pw,setup=secret))
+    r=c.post('/api/auth',json=dict(op='setup',name='owner',password=pw,setup=secret))
     r.raise_for_status()
     cookie=r.headers['set-cookie']
     assert all(v in cookie for v in ['__Host-pocketkit','HttpOnly','Secure','SameSite=Lax'])

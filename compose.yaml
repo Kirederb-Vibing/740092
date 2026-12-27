@@ -1,23 +1,16 @@
 services:
   pocketkit:
-    build: .
-    image: ${POCKETKIT_IMAGE:-pocketkit:0.1.0}
+    image: ${POCKETKIT_IMAGE:-ghcr.io/kirederb-vibing/740092:latest}
     restart: unless-stopped
     ports:
       - "${LISTEN_IP:-127.0.0.1}:8080:8080"
-    environment:
-      SETUP_TOKEN: ${SETUP_TOKEN:?Generate SETUP_TOKEN in .env}
-      QUOTA_MB: ${QUOTA_MB:-1024}
-      UPLOAD_MB: ${UPLOAD_MB:-100}
-      SECURE_COOKIE: ${SECURE_COOKIE:-true}
+    environment: [SETUP_TOKEN, QUOTA_MB, UPLOAD_MB, SECURE_COOKIE]
     volumes:
       - pocketkit-data:/data
     read_only: true
-    tmpfs:
-      - /tmp:size=16m,noexec,nosuid,nodev
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
     cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
-    stop_grace_period: 30s
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
   pocketkit-data:

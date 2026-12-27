@@ -22,27 +22,27 @@ def batch(c, files, status=200, declared=None, **values):
 
 def run(data):
     sender, target, sibling, guest, other = (client() for _ in range(5))
-    post(sender, "auth", "setup", setup=secret, name="alice", password=password)
-    post(sender, "account", "user", name="bob", password=password, quota=2, cap=1)
-    post(other, "auth", "login", name="bob", password=password)
+    post(sender, "auth", "setup", setup=secret, name="owner", password=password)
+    post(sender, "account", "user", name="member", password=password, quota=2, cap=1)
+    post(other, "auth", "login", name="member", password=password)
     for c in (target, sibling):
-        post(c, "auth", "login", name="alice", password=password)
-    post(target, "account", "rename", name="Kitchen iPad")
+        post(c, "auth", "login", name="owner", password=password)
+    post(target, "account", "rename", name="Test tablet")
     devices = sender.get("/api/devices").json()["devices"]
     assert len(devices) == 2 and not other.get("/api/devices").json()["devices"]
-    device = next(d["id"] for d in devices if "Kitchen iPad" in d["name"])
+    device = next(d["id"] for d in devices if "Test tablet" in d["name"])
     assert guest.get("/api/devices").status_code == 403
     assert guest.get("/api/inbox").status_code == 403
     item(other, "device", device=device, body="secret", status=404)
     item(target, "device", device=device, body="secret", status=400)
-    transfer = item(sender, "device", device=device, body="For iPad only")
+    transfer = item(sender, "device", device=device, body="For tablet only")
     assert target.get("/api/inbox").json()["count"] == 1
-    assert "For iPad only" in target.get("/inbox").text
+    assert "For tablet only" in target.get("/inbox").text
     for c in (sibling, other, sender, guest):
-        assert "For iPad only" not in c.get("/inbox").text
+        assert "For tablet only" not in c.get("/inbox").text
         post(c, "share", "take", key=transfer["key"], status=404)
-    assert "For iPad only" not in sibling.get("/shares").text
-    assert post(target, "share", "take", key=transfer["key"])["body"] == "For iPad only"
+    assert "For tablet only" not in sibling.get("/shares").text
+    assert post(target, "share", "take", key=transfer["key"])["body"] == "For tablet only"
     post(sibling, "share", "dismiss", id=transfer["id"], status=404)
     post(target, "share", "dismiss", id=transfer["id"])
     assert target.get("/api/inbox").json()["count"] == 0

@@ -343,8 +343,8 @@ mod tests {
     use super::*;
     #[test]
     fn usernames_are_unambiguous() {
-        assert!(valid_name("ole.larsen-2").is_ok());
-        for s in ["", "ole larsen", "one,two", "<b>", "ole\n", &"x".repeat(41)] {
+        assert!(valid_name("test.user-2").is_ok());
+        for s in ["", "test user", "one,two", "<b>", "test\n", &"x".repeat(41)] {
             assert!(valid_name(s).is_err());
         }
     }

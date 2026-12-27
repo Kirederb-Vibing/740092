@@ -25,19 +25,19 @@ def test(browser,images):
     goto()
     screenshot('setup')
     p.fill('[name=setup]',secret)
-    p.fill('[name=name]','anna')
+    p.fill('[name=name]','owner')
     p.fill('[name=password]',password)
     submit('.auth')
     p.wait_for_selector('.quick')
     screenshot('empty')
     c=client()
-    post(c,'auth','login',name='anna',password=password)
-    for title,body in [('Rejseplan','Tog fra København kl. 08.15'),('Projektidéer','Del skitserne med holdet'),('Indkøb til fredag','Kaffe, brød og lidt frugt')]:
+    post(c,'auth','login',name='owner',password=password)
+    for title,body in [('Rejseplan','Togafgang kl. 08.15'),('Projektidéer','Del skitserne med holdet'),('Indkøb til fredag','Kaffe, brød og lidt frugt')]:
         note=post(c,'edit','note',title=title,body=body)
         post(c,'edit','pin',id=note['id'])
     for title in ['Bestil togbilletter','Send rapporten','Køb kaffe']:
         post(c,'edit','task',body=title,priority=2 if 'rapport' in title else 0)
-    for title,ic in [('OmniTools','tool'),('Immich','photo'),('Paperless','file')]:
+    for title,ic in [('Tools','tool'),('Photos','photo'),('Documents','file')]:
         post(c,'edit','shortcut',title=title,url='https://example.org/',icon=ic)
     goto()
     screenshot('home')

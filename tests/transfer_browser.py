@@ -19,10 +19,10 @@ def test(pw, folder, images):
     for page in [sender, receiver, guest]:
         page.set_default_timeout(7000)
         page.on("pageerror", lambda e: errors.append(str(e)))
-    post(client(), "auth", "setup", setup=secret, name="kitty", password=password)
+    post(client(), "auth", "setup", setup=secret, name="owner", password=password)
     for page in (sender, receiver):
         page.goto(url)
-        page.fill("[name=name]", "kitty")
+        page.fill("[name=name]", "owner")
         page.fill("[name=password]", password)
         page.click("form .primary")
         page.wait_for_selector(".quick")
@@ -88,7 +88,7 @@ def test(pw, folder, images):
     assert sender.locator(".delivery:has-text('Fotos')").count()==2
     screenshot("inbox")
 
-    message="Blåbær på Ærø"
+    message="Æbler, brød og blåbær"
     writes = []
     sender.on("request", lambda r: writes.append(r.url) if r.url.endswith("/api/item") else None)
     send("qr")
