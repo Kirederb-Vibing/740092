@@ -9,6 +9,8 @@ pub async fn asset(Path(name): Path<String>) -> Result<Response> {
             concat!("const da=", include_str!("../static/da.json")).as_bytes(),
         ),
         "app.css" => ("text/css", include_bytes!("../static/app.css")),
+        "jsqr.min.js" => ("text/javascript", include_bytes!("../static/jsqr.min.js")),
+        "qr.js" => ("text/javascript", include_bytes!("../static/qr.js")),
         "app.js" => ("text/javascript", include_bytes!("../static/app.js")),
         "icons.svg" => ("image/svg+xml", include_bytes!("../static/icons.svg")),
         "logo.svg" => ("image/svg+xml", include_bytes!("../static/logo.svg")),
@@ -29,9 +31,15 @@ pub struct Qr {
 }
 pub async fn qr(State(app): State<App>, h: HeaderMap, Json(q): Json<Qr>) -> Result<Response> {
     current(&app, &h).await?;
-    required(&q.body, 1600)?;
-    let image = qrcode::QrCode::new(q.body)
-        .map_err(|_| BAD)?
+    if q.body.trim().is_empty() {
+        return Err(BAD);
+    }
+    let overflow = Error(Status::UNPROCESSABLE_ENTITY, "qrOverflow");
+    if q.body.len() > 7089 {
+        return Err(overflow);
+    }
+    let image = qrcode::QrCode::new(q.body.as_bytes())
+        .map_err(|_| overflow)?
         .render::<qrcode::render::svg::Color>()
         .min_dimensions(300, 300)
         .build();
@@ -100,6 +108,7 @@ struct Page {
     tasks: Vec<Task>,
     lists: Vec<List>,
     items: Vec<Item>,
+    newest: i64,
     links: Vec<Shortcut>,
     recent: Vec<Activity>,
     users: Vec<User>,
@@ -125,7 +134,9 @@ impl Page {
         Ok(Html(self.render().map_err(|_| INTERNAL)?).into_response())
     }
     fn title(&self) -> &str {
-        if self.page == "public" {
+        if self.page == "inbox" {
+            t("deliveries")
+        } else if self.page == "public" {
             t("receive")
         } else {
             t(&self.page)
@@ -137,10 +148,11 @@ impl Page {
     fn percent(&self) -> i64 {
         (100 * self.used / self.user.quota.max(1)).min(100)
     }
-    fn navigation(&self) -> [(&'static str, &'static str, &'static str); 7] {
+    fn navigation(&self) -> [(&'static str, &'static str, &'static str); 8] {
         [
             ("home", "home", "/"),
             ("shares", "swap", "/shares"),
+            ("deliveries", "receive", "/inbox"),
             ("notes", "note", "/notes"),
             ("tasks", "tasks", "/tasks"),
             ("clipboard", "clipboard", "/clipboard"),
@@ -185,6 +197,15 @@ pub async fn home(State(app): State<App>, h: HeaderMap) -> Result<Response> {
 pub struct Search {
     q: String,
 }
+async fn inbox_counts(db: &SqlitePool, user: &User) -> Result<(i64, i64)> {
+    Ok(query_as("SELECT count(*), coalesce(max(id),0) FROM deliveries WHERE receiver=? AND (target_device IS NULL OR target_device=?)")
+        .bind(user.id).bind(&user.device_id).fetch_one(db).await?)
+}
+pub async fn inbox_status(State(app): State<App>, h: HeaderMap) -> Api {
+    let u = current(&app, &h).await?;
+    let (count, newest) = inbox_counts(&app.db, &u).await?;
+    Ok(Json(json!({"count":count,"newest":newest})))
+}
 pub async fn page(
     State(app): State<App>,
     h: HeaderMap,
@@ -204,7 +225,7 @@ pub async fn page(
     }
     if !matches!(
         page.as_str(),
-        "home" | "notes" | "tasks" | "shares" | "clipboard" | "shortcuts" | "tools" | "admin" | "search"
+        "home" | "inbox" | "notes" | "tasks" | "shares" | "clipboard" | "shortcuts" | "tools" | "admin" | "search"
     ) {
         return Err(MISSING);
     }
@@ -236,12 +257,12 @@ pub async fn page(
     p.counts = query_as(
         "SELECT (SELECT count(*) FROM notes WHERE uid=?1),(SELECT count(*) FROM tasks JOIN
           access USING(list) WHERE uid=?1 AND NOT done),(SELECT count(*) FROM items WHERE uid=?1
-          AND kind='clip' AND expires>unixepoch()),(SELECT count(*) FROM items WHERE
-          recipient=?1 AND expires>unixepoch() AND NOT used)",
+          AND kind='clip' AND expires>unixepoch()),0",
     )
     .bind(id)
     .fetch_one(db)
     .await?;
+    (p.counts.3, p.newest) = inbox_counts(db, &p.user).await?;
     let home = page == "home";
     let searching = page == "search";
     if search.q.len() > 150 {
@@ -303,11 +324,20 @@ pub async fn page(
     }
     if page == "shares" {
         p.items = query_as(
-            "SELECT * FROM items WHERE (uid=? OR recipient=?) AND kind!='clip' AND NOT used AND
+            "SELECT * FROM items WHERE uid=? AND (source_device IS NULL OR source_device=?) AND kind!='clip' AND NOT used AND
           expires>unixepoch() ORDER BY id DESC",
         )
         .bind(id)
+        .bind(&p.user.device_id)
+        .fetch_all(db)
+        .await?;
+    }
+    if page == "inbox" {
+        p.items = query_as(
+            "SELECT * FROM deliveries WHERE receiver=? AND (target_device IS NULL OR target_device=?) ORDER BY id DESC",
+        )
         .bind(id)
+        .bind(&p.user.device_id)
         .fetch_all(db)
         .await?;
     }

@@ -13,15 +13,48 @@
 {% else %}{% call empty("noClips") %}{% endfor %}
 </section>
 {% endif %}
-{% if page=="shares" %}
-<section class="card"><header><h2>{% call icon("swap") %}{{ crate::t("active") }}</h2></header>
+{% if page=="inbox" %}
+<section class="card">
+<header>
+<h2>{% call icon("device") %}<span class="truncate">{{ user.label() }}</span></h2>
+{% call button("rename","pen","rename") %}
+</header>
+<div class="inbox-actions">
+<button data-do="request">{% call icon("link") %}{{ crate::t("request") }}</button>
+<a href="/shares">{% call icon("swap") %}{{ crate::t("shares") }}</a>
+</div>
+</section>
+<section class="card">
+<header><h2>{{ crate::t("incoming") }} <span class="count">{{ counts.3 }}</span></h2>{% call button("refresh","refresh","refresh") %}</header>
 {% for i in items %}
-<div class="row" data-id="{{ i.id }}" data-kind="{{ i.kind }}" data-key="{{ i.key() }}" data-code="{{ i.number() }}" data-locked="{{ !i.hash.is_empty() }}" data-expires="{{ i.expires }}">
-<button class="entry" data-do="{% if i.uid!=user.id %}take{% else %}detail{% endif %}">
-<strong class="truncate">{% if i.uid!=user.id %}{{ crate::t("incoming") }}{% else %}{{ i.label() }}{% endif %}</strong>
-<small>{{ crate::t(&i.kind) }} · <time data-date="{{ i.expires }}"></time>{% if i.once %} · {{ crate::t("once") }}{% endif %}</small></button>
-{% if i.uid==user.id %}{% if i.kind=="link" || i.kind=="request" %}{% call button("copyLink","link","copyLink") %}{% endif %}{% call button("revoke","trash","revoke") %}
-{% else %}{% call button("take","receive","get") %}{% endif %}
+<div class="row delivery" data-id="{{ i.id }}" data-key="{{ i.key() }}" data-locked="{{ !i.hash.is_empty() }}">
+{% if i.kind=="clip" %}
+<a href="/clip/{{ i.id }}" class="entry">
+<strong class="truncate">{{ i.name }}</strong>
+<small class="truncate">{{ i.request_name }} · <time data-date="{{ i.expires }}"></time></small>
+</a>
+<a class="plain" href="/clip/{{ i.id }}" aria-label="{{ crate::t("download") }}">{% call icon("receive") %}</a>
+{% else %}
+<button class="entry" data-do="take">
+<strong class="truncate">{{ i.incoming_label() }}</strong>
+<small class="truncate">{{ i.sender }} · <time data-date="{{ i.expires }}"></time>{% if i.once %} · {{ crate::t("once") }}{% endif %}</small>
+</button>
+{% call button("take","receive","get") %}
+{% endif %}
+{% call button("dismiss","close","dismiss") %}
+</div>
+{% else %}{% call empty("noDeliveries") %}{% endfor %}
+</section>
+{% endif %}
+{% if page=="shares" %}
+<section class="card"><header><h2>{% call icon("swap") %}{{ crate::t("active") }}</h2>
+<a href="/inbox">{{ crate::t("deliveries") }} ({{ counts.3 }}) {% call icon("right") %}</a></header>
+{% for i in items %}
+<div class="row" data-id="{{ i.id }}" data-kind="{% if i.target_device.is_some() %}device{% else %}{{ i.kind }}{% endif %}" data-key="{{ i.key() }}" data-code="{{ i.number() }}" data-expires="{{ i.expires }}">
+<button class="entry" data-do="detail">
+<strong class="truncate">{{ i.label() }}</strong>
+<small>{{ i.method() }} · {% if i.expires>253402300799 %}{{ crate::t("untilRevoked") }}{% else %}<time data-date="{{ i.expires }}"></time>{% endif %}{% if i.once %} · {{ crate::t("once") }}{% endif %}</small></button>
+{% if i.kind=="link" || i.kind=="request" %}{% call button("copyLink","link","copyLink") %}{% endif %}{% call button("revoke","trash","revoke") %}
 </div>
 {% else %}{% call empty("noShares") %}{% endfor %}
 </section>

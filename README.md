@@ -63,14 +63,21 @@ Run a single replica per volume. The process runs as UID and GID 10001. A bind-m
 
 ### Pangolin
 
+If Newt already uses the external Docker network `proxy`, use [compose.pangolin.yaml](compose.pangolin.yaml) as `compose.yaml` on your server. It pulls the public image and exposes no host ports. On a new installation generate `.env` as shown above. Only `SETUP_TOKEN` is required. Run `docker compose up -d` and set the Pangolin target to `http://pocketkit:8080`. Use the public HTTPS address with `/health` for the health check. For updates, back up your volume, keep the same project, volume and `.env`, and run `docker compose pull pocketkit && docker compose up -d pocketkit`. Database migrations run on startup.
+
 Assign a dedicated HTTPS hostname at the domain root. Point the resource at HTTP port 8080. For a containerized Newt, attach the services to a shared private Docker network and target `http://pocketkit:8080`. Loopback in Newt refers to Newt itself. For a remote connector, bind `LISTEN_IP` to a reachable private interface and firewall it to the connector. Terminate TLS at the proxy, preserve the public host and allow streaming with a request size above the largest configured upload plus multipart overhead. Set timeouts appropriate for large transfers.
 
 PocketKit supplies its own authentication. An additional proxy login wall blocks external guests. For public sharing, let PocketKit handle authentication on this hostname. Avoid logging URLs, cookies, query strings or bodies in upstream logs. URLs can contain secret share or download tokens. No forwarded client IP is trusted.
 
 ## Sharing and storage
 
-- **Send** accepts one file per transfer, pasted images, plain text or a URL. Choose a public link with QR, a username, or a six-digit code. Username deliveries appear in **Delinger**. Note sharing creates an independent, read-only snapshot.
-- **Modtag** accepts codes and creates upload-only requests. Guests can enter codes at `/receive`. Compare the displayed control value through a separate trusted channel before approving. Reopen a transfer in **Delinger** to approve, reject or revoke it. Codes expire in five minutes. Approval applies to a single browser claim.
+- **Send** accepts files, pasted images, plain text or a URL. Pick a public link, automatic QR, another device, a registered user or a six-digit code. Note sharing creates an independent, read-only snapshot.
+- Select, paste or drop up to 100 files. One file keeps its original format. PocketKit streams multiple files into a single uncompressed ZIP, strips directory paths and disambiguates duplicate names. The upload limit and storage quota apply to the entire archive including its headers.
+- **Send → QR-kode (automatisk)** checks the actual encoded size. The QR tool uses the same logic. A short message, URL or tiny single file can be embedded directly. Your PocketKit instance renders the SVG without creating a stored share. Anyone with the direct code has the content indefinitely. Scan embedded files in PocketKit to recover the original bytes. If the payload is too large or contains multiple files, the QR carries a public link valid for 24 hours. An explicit expiry, password or single-use setting always produces a link so the server can enforce it. Revoke links in **Delinger**.
+- **Modtag** and the guest page `/receive` accept six-digit codes, pasted PocketKit links on the same origin, camera scans and QR images. Camera access requires HTTPS or localhost and browser permission. The browser decodes frames locally. It only opens same-origin PocketKit shares automatically. The scanner loads the bundled [jsQR 1.4.0](https://github.com/cozmo/jsQR) on demand. The Apache 2.0 license is included in `static/jsqr.min.js`, minified with Terser.
+- For six-digit codes compare the displayed control value through a separate trusted channel before approving. Reopen a transfer in **Delinger** to approve, reject or revoke it. Codes expire in five minutes. Approval applies to a single browser claim.
+- **Send → Min anden enhed** targets a different signed-in browser session on your account. Rename it in **Indbakke** using the pencil. Only that session can receive the transfer and signing out of it removes pending deliveries. Username transfers reach all sessions of the named user. The bell opens **Indbakke** and updates while the page is active.
+- **Modtag → Anmod om filer** creates an upload-only link. Give it a private name, set an optional password and choose an expiry or **Indtil du tilbagekalder linket**. Leave **Kun én brug** off to accept repeated submissions. Uploaders cannot list or download files others sent. Revoke the request in **Delinger** to stop new uploads. Each delivery shows up in **Indbakke** for 24 hours. Dismissing a delivery hides it in the inbox.
 - Single-use shares are consumed on text disclosure or when a file response starts. A failed connection after that point needs a new share. Revocation prevents new downloads including issued tickets. Transmitted bytes and downloads already in progress cannot be recalled.
 - Requested uploads reach the owner's clipboard for 24 hours. Normal clipboard entries default to 24 hours. Clipboard pages refresh on returning to the tab. Browser clipboard support varies. Non-copyable file types use a private download URL that requires the owner's session. Converting a text clip or small text file creates a plain-text note. For other files, the note records the filename, private link and expiry. It does not extend file retention.
 - Logical storage counts text, tasks, lists, snippets, shortcuts and each shared copy. Shared tasks count toward the list owner's quota. Physical file copies are reused across shares. Allow additional disk space for simultaneous uploads, database overhead and backups. Text items are limited to 256 KiB. Expired items become inaccessible immediately and are swept every 30 seconds. Startup also removes abandoned upload files.
@@ -115,11 +122,13 @@ set +a
 DATA_DIR=./data BIND=127.0.0.1:8080 cargo run --locked
 ```
 
-The optional integration tests launch disposable instances on 127.0.0.1 port 39124. Run them sequentially after building. They require Python 3, httpx and, for the browser checks, Playwright with Chromium installed. Set `CHROMIUM` to override `/usr/bin/chromium`.
+The optional integration tests launch disposable instances on 127.0.0.1 port 39124. Run them sequentially after building. They require Python 3, httpx and, for the browser checks, Playwright with Chromium installed. Set `CHROMIUM` to override `/usr/bin/chromium`. The transfer browser test additionally uses FFmpeg to simulate a camera with a generated QR image. These dependencies are only needed for development.
 
 ```sh
 python tests/smoke.py
+python tests/transfers.py
 python tests/browser.py
+python tests/transfer_browser.py
 ```
 
 After building or loading the container image, run `python tests/container.py` to check the non-root deployment, 8 MiB transfers, restart, backup and restore. It uses port 39125 and removes only its disposable, randomly named Compose projects and test volumes.

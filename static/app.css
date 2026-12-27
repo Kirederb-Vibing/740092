@@ -1229,3 +1229,101 @@ dialog .toast {
 .menu button {
   min-width: 44px;
 }
+
+.inbox-actions,
+.receive-tools,
+.batch-info,
+.batch li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.inbox-actions {
+  min-height: 62px;
+  color: var(--accent);
+}
+.receive-tools {
+  margin-top: 12px;
+}
+.receive-tools button,
+.qr-file {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 9px;
+  min-height: 44px;
+}
+.receive-tools button:first-child {
+  flex: 1.55;
+}
+.qr-file {
+  position: relative;
+  cursor: pointer;
+}
+.qr-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.qr-file:focus-within {
+  outline: 2px solid var(--accent);
+}
+#scanner {
+  width: 100%;
+  max-height: 42svh;
+  background: #101318;
+  border-radius: 12px;
+  object-fit: contain;
+}
+.qr.direct img {
+  width: min(360px, 100%);
+  max-height: 52svh;
+  image-rendering: pixelated;
+}
+.qr-hint,
+.device-hint {
+  white-space: normal;
+  line-height: 1.5;
+}
+.batch ul {
+  max-height: 140px;
+  overflow: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.batch li {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.batch .plain {
+  height: 44px;
+}
+.batch li .icon {
+  width: 16px;
+}
+.batch-info {
+  margin-top: 6px;
+  color: var(--accent);
+}
+.batch-info .icon {
+  color: var(--red);
+}
+.delivery .entry {
+  overflow: hidden;
+}
+@media (max-width: 440px) {
+  .inbox-actions,
+  .receive-tools button {
+    font-size: 13px;
+  }
+  .inbox-actions .icon {
+    width: 16px;
+  }
+}

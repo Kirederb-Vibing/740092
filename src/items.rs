@@ -1,6 +1,6 @@
 use super::*;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use tokio::io::AsyncWriteExt;
+
 use tokio_util::io::ReaderStream;
 
 #[derive(FromRow, Default)]
@@ -20,16 +20,35 @@ pub struct Item {
     pub code: Option<String>,
     pub claim: Option<String>,
     pub approved: bool,
+    pub target_device: Option<String>,
+    pub sender: String,
+    pub request_name: String,
 }
 impl Item {
     pub fn label(&self) -> String {
-        if self.kind == "request" {
+        if self.kind == "request" && self.name.is_empty() {
             return t("request").into();
         }
-        if self.path.is_empty() {
+        if self.name.is_empty() {
             self.body.chars().take(80).collect()
         } else {
             self.name.clone()
+        }
+    }
+    pub fn method(&self) -> &str {
+        if self.target_device.is_some() {
+            t("device")
+        } else {
+            t(&self.kind)
+        }
+    }
+    pub fn incoming_label(&self) -> String {
+        if !self.hash.is_empty() {
+            t("protected").to_owned()
+        } else if self.once && self.path.is_empty() {
+            t("text").to_owned()
+        } else {
+            self.label()
         }
     }
     pub fn check(&self) -> String {
@@ -54,6 +73,9 @@ pub struct Meta {
     key: String,
     clip: i64,
     note: i64,
+    files: usize,
+    device: String,
+    name: String,
 }
 fn expiry(ttl: i64) -> Result<i64> {
     if !matches!(ttl, 300 | 3600 | 86400 | 604800) {
@@ -69,17 +91,17 @@ impl Drop for Pending {
         }
     }
 }
-async fn access(app: &Config, key: &str, user: i64) -> Result<Item> {
+async fn access(app: &Config, key: &str, user: i64, device: &str) -> Result<Item> {
     if key.len() != 64 {
         return Err(MISSING);
     }
     Ok(query_as(
         "SELECT items.* FROM items JOIN users ON users.id=uid WHERE NOT disabled AND
           expires>unixepoch() AND NOT used AND  ((token=? AND (kind IN ('link','request') OR
-          (kind='user' AND recipient=?))) OR (claim=? AND kind='code' AND approved))",
+          (kind='user' AND recipient=? AND (target_device IS NULL OR target_device=?)))) OR (claim=? AND kind='code' AND approved))",
     )
     .bind(key)
-    .bind(user)
+    .bind(user).bind(device)
     .bind(key)
     .fetch_one(&app.db)
     .await?)
@@ -129,7 +151,7 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
     let mut request = None;
     let user = if !m.key.is_empty() {
         app.limit("guestUpload", 12, 60)?;
-        let link = access(&app, &m.key, 0).await?;
+        let link = access(&app, &m.key, 0, "").await?;
         if link.kind != "request" {
             return Err(DENIED);
         }
@@ -138,6 +160,7 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
         request = Some(link);
         m = Meta {
             kind: "clip".into(),
+            files: m.files,
             ttl: 86400,
             ..Default::default()
         };
@@ -148,11 +171,18 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
     } else {
         account.ok_or(DENIED)?
     };
-    if !matches!(m.kind.as_str(), "user" | "code" | "link" | "request" | "clip") {
+    if !matches!(
+        m.kind.as_str(),
+        "user" | "device" | "code" | "link" | "request" | "clip"
+    ) {
         return Err(BAD);
     }
     item.uid = user.id;
-    item.kind = m.kind;
+    let direct = m.kind == "device";
+    item.kind = if direct { "user".to_owned() } else { m.kind };
+    if item.kind == "request" && !m.name.trim().is_empty() {
+        item.name = required(&m.name, 100)?.to_string();
+    }
     item.once = m.once && item.kind != "clip";
     let ttl = if item.kind == "code" { 300 } else { m.ttl };
     if item.kind != "clip" {
@@ -164,50 +194,29 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
         }
     }
     let mut guard = Pending(None);
-    if let Some(mut file) = tokio::time::timeout(Duration::from_secs(30), multipart.next_field())
-        .await
-        .map_err(|_| BAD)?
-        .map_err(|_| BAD)?
-    {
+    let expects_file =
+        request.is_some() || m.files > 0 || (item.kind != "request" && m.body.is_empty() && m.note == 0 && m.clip == 0);
+    if expects_file {
         if item.kind == "request" || m.clip != 0 || m.note != 0 {
             return Err(BAD);
         }
-        item.name = file
-            .file_name()
-            .unwrap_or("fil")
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(160)
-            .collect();
-        if item.name.trim_matches([' ', '.']).is_empty() {
-            item.name = "fil".into()
-        }
         item.path = token();
         let dest = app.files.join(&item.path);
-        let mut out = fs::File::create_new(&dest).await?;
+        let out = fs::File::create_new(&dest).await?;
         guard.0 = Some(dest);
-        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(90), file.chunk())
-            .await
-            .map_err(|_| BAD)?
-            .map_err(|_| BAD)?
-        {
-            item.size += chunk.len() as i64;
-            if item.size > user.cap.min(user.quota) {
-                return Err(TOO_BIG);
-            }
-            out.write_all(&chunk).await?;
-        }
-        out.flush().await?;
-        out.sync_data().await?;
-    } else if request.is_some() {
+        (item.name, item.size) = uploads::write(&mut multipart, out, m.files.max(1), user.cap.min(user.quota)).await?;
+    } else if uploads::next(&mut multipart).await?.is_some() {
         return Err(BAD);
     }
-    item.expires = expiry(ttl)?;
+    // No-expiry is an explicit choice reserved for reusable upload requests.
+    item.expires = if item.kind == "request" && !item.once && ttl == 0 {
+        i64::MAX
+    } else {
+        expiry(ttl)?
+    };
     let mut tx = app.write().await?;
     if let Some(r) = &request {
+        item.request_name = r.label();
         changed(
             query("UPDATE items SET used=once WHERE id=? AND expires>unixepoch() AND NOT used")
                 .bind(r.id)
@@ -216,8 +225,21 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
                 .rows_affected(),
         )?;
     }
-    if item.kind == "user" {
-        item.recipient = Some(organize::recipient(&mut tx, &m.recipient, user.id).await?)
+    if direct {
+        if m.device == user.device_id {
+            return Err(BAD);
+        }
+        query("SELECT 1 FROM sessions WHERE uid=? AND device_id=? AND expires>unixepoch()")
+            .bind(user.id)
+            .bind(&m.device)
+            .fetch_one(&mut *tx)
+            .await?;
+        item.target_device = Some(m.device);
+        item.recipient = Some(user.id);
+        item.sender = user.label();
+    } else if item.kind == "user" {
+        item.recipient = Some(organize::recipient(&mut tx, &m.recipient, user.id).await?);
+        item.sender = user.name.clone();
     }
     if item.kind == "code" {
         item.code = Some(format!("{:06}", OsRng.gen_range(0..1_000_000)));
@@ -262,8 +284,9 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
         return Err(TOO_BIG);
     }
     let id = query(
-        "INSERT INTO items(uid,kind,body,path,name,size,expires,token,recipient,hash,once,code)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO items(uid,kind,body,path,name,size,expires,token,recipient,hash,once,code,
+          target_device,source_device,sender,request_name)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(user.id)
     .bind(&item.kind)
@@ -277,6 +300,10 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
     .bind(&item.hash)
     .bind(item.once)
     .bind(&item.code)
+    .bind(&item.target_device)
+    .bind(direct.then_some(&user.device_id))
+    .bind(&item.sender)
+    .bind(&item.request_name)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();
@@ -345,11 +372,8 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
         }
         "take" => {
             app.limit("take", 60, 60)?;
-            let uid = match current(&app, &h).await {
-                Ok(u) => u.id,
-                Err(_) => 0,
-            };
-            let item = access(&app, &a.key, uid).await?;
+            let u = current(&app, &h).await.unwrap_or_default();
+            let item = access(&app, &a.key, u.id, &u.device_id).await?;
             if item.kind == "request" {
                 return Err(DENIED);
             }
@@ -379,10 +403,24 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
         _ => {
             let u = current(&app, &h).await?;
             match a.op.as_str() {
+                "dismiss" => changed(
+                    query(
+                        "UPDATE items SET dismissed=1 WHERE id IN
+                           (SELECT id FROM deliveries WHERE id=? AND receiver=? AND
+                            (target_device IS NULL OR target_device=?))",
+                    )
+                    .bind(a.id)
+                    .bind(u.id)
+                    .bind(&u.device_id)
+                    .execute(&app.db)
+                    .await?
+                    .rows_affected(),
+                )?,
                 "revoke" => changed(
-                    query("DELETE FROM items WHERE id=? AND uid=?")
+                    query("DELETE FROM items WHERE id=? AND uid=? AND (source_device IS NULL OR source_device=?)")
                         .bind(a.id)
                         .bind(u.id)
+                        .bind(&u.device_id)
                         .execute(&app.db)
                         .await?
                         .rows_affected(),
@@ -436,20 +474,31 @@ async fn stream(app: &Config, item: &Item) -> Result<Response> {
     )
         .into_response())
 }
-pub async fn download(State(app): State<App>, Path(key): Path<String>, method: axum::http::Method) -> Result<Response> {
+pub async fn download(
+    State(app): State<App>,
+    Path(key): Path<String>,
+    h: HeaderMap,
+    method: axum::http::Method,
+) -> Result<Response> {
     if method != axum::http::Method::GET {
         return Err(BAD);
     }
     app.limit("downloads", 90, 60)?;
+    let u = current(&app, &h).await.unwrap_or_default();
     let mut tx = app.write().await?;
     let id: i64 = query_scalar("DELETE FROM tickets WHERE token=? AND expires>unixepoch() RETURNING item")
         .bind(key)
         .fetch_one(&mut *tx)
         .await?;
-    let item: Item = query_as("UPDATE items SET used=once WHERE id=? AND NOT used AND expires>unixepoch() RETURNING *")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+    let item: Item = query_as(
+        "UPDATE items SET used=once WHERE id=? AND NOT used AND expires>unixepoch() AND
+        (kind!='user' OR (recipient=? AND (target_device IS NULL OR target_device=?))) RETURNING *",
+    )
+    .bind(id)
+    .bind(u.id)
+    .bind(&u.device_id)
+    .fetch_one(&mut *tx)
+    .await?;
     let response = stream(&app, &item).await?;
     tx.commit().await?;
     Ok(response)

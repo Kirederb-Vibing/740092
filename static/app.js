@@ -80,7 +80,10 @@ async function api(path, body, svg = false) {
   }
   if (!res.ok) {
     const msg = await res.text();
-    throw Error(Object.values(da).includes(msg) ? msg : da.invalid);
+    throw Object.assign(
+      Error(Object.values(da).includes(msg) ? msg : da.invalid),
+      { status: res.status },
+    );
   }
   return svg ? res.blob() : res.json();
 }
@@ -90,6 +93,7 @@ async function mutate(op, data = {}, path = "edit") {
   else refresh();
 }
 function modal(title, html, handler) {
+  stopScan();
   clearInterval(pollTimer);
   onExit = null;
   document.body.append(toast);
@@ -124,6 +128,7 @@ function bind(f, handler) {
   };
 }
 async function closeDialog() {
+  stopScan();
   if (onExit) {
     try {
       await onExit();
@@ -406,10 +411,16 @@ function account(op, row) {
   );
 }
 
-const ttlPicker = () =>
+const ttlPicker = (request = false) =>
   select(
     "ttl",
-    { 300: "minutes", 3600: "hour", 86400: "day", 604800: "week" },
+    {
+      ...(request ? { 0: "untilRevoked" } : {}),
+      300: "minutes",
+      3600: "hour",
+      86400: "day",
+      604800: "week",
+    },
     86400,
   );
 const passwordInput = (locked) =>
@@ -418,37 +429,69 @@ const passwordInput = (locked) =>
         "password",
         "password",
         "",
-        'type="password" required autocomplete="off"',
+        "type='password' required autocomplete='off'",
       )
     : "";
-const uploadBox = () =>
-  `<div><label class="drop">${icon("send")}<strong>${da.fileHint}</strong><small>${da.pasteHint}</small><input type="file" name="file"></label><button type="button" class="danger" data-do="removeFile" hidden>${da.removeFile}</button></div>`;
-function choose(file) {
-  const input = $(".drop input");
-  if (!input || !file) return;
+const uploadBox = () => `<div>
+ <label class="drop">${icon("send")}<strong>${da.fileHint}</strong><small>${da.pasteHint}</small>
+ <input type="file" name="file" multiple></label>
+ <div class="batch" hidden><div class="batch-info"><strong></strong>${plain("removeFile", "close", "clear")}</div><ul></ul></div>
+ </div>`;
+
+function setBatch(input, files) {
+  if (files.length > 100) {
+    notify(da.batchLimit);
+    files = input.batch || [];
+  }
   const dt = new DataTransfer();
-  dt.items.add(file);
+  for (const f of files) dt.items.add(f);
+  input.batch = files;
   input.files = dt.files;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+  const form = input.form,
+    list = $(".batch", form);
+  list.hidden = !files.length;
+  const bytes = files.reduce((sum, f) => sum + f.size, 0);
+  $(".batch-info strong", list).textContent =
+    (files.length > 1 ? files.length + " " + da.zipBatch : da.fileSelected) +
+    " · " +
+    formatBytes(bytes);
+  $("ul", list).replaceChildren(
+    ...files.map((file, i) => {
+      const row = document.createElement("li");
+      row.innerHTML = `<span class="truncate">${esc(file.name)}</span>${plain("removeOne", "close", "removeFile")}`;
+      $("button", row).onclick = () =>
+        setBatch(
+          input,
+          files.filter((_, idx) => idx !== i),
+        );
+      return row;
+    }),
+  );
+  const text = $("textarea", form);
+  if (text) {
+    text.hidden = !!files.length;
+    text.disabled = !!files.length;
+  }
+  $(".drop strong", form).textContent = files.length ? da.addMore : da.fileHint;
+  $(".drop small", form).hidden = !!files.length;
+  form.updateMode?.();
 }
 document.addEventListener("change", (e) => {
-  if (e.target.type !== "file") return;
-  const f = e.target.files[0];
-  $("[data-do=removeFile]").hidden = !f;
-  $(".drop strong").textContent = f ? f.name : da.fileHint;
-  const text = $("textarea", e.target.form);
-  if (text) text.disabled = !!f;
+  const input = e.target;
+  if (!input.matches(".drop input")) return;
+  setBatch(input, [...(input.batch || []), ...input.files]);
 });
-function acceptFile(file) {
-  if (!file) return;
+function acceptFiles(files) {
+  if (!files.length) return;
   if (!$(".drop") && !dialog.open && $(".shell"))
     send(page === "clipboard" ? { kind: "clip" } : {});
-  choose(file);
+  const input = $(".drop input");
+  if (input) setBatch(input, [...(input.batch || []), ...files]);
 }
 document.addEventListener("paste", (e) => {
   if (e.clipboardData.files.length) {
     e.preventDefault();
-    acceptFile(e.clipboardData.files[0]);
+    acceptFiles(e.clipboardData.files);
   } else if (
     page === "clipboard" &&
     !dialog.open &&
@@ -469,89 +512,176 @@ document.addEventListener("dragleave", () =>
 document.addEventListener("drop", (e) => {
   e.preventDefault();
   $(".drop")?.classList.remove("over");
-  acceptFile(e.dataTransfer.files[0]);
+  acceptFiles(e.dataTransfer.files);
 });
-async function createItem(meta, file) {
+async function createItem(meta, files = []) {
   const data = new FormData();
-  data.append("meta", JSON.stringify(meta));
-  if (file?.name) data.append("file", file);
+  data.append("meta", JSON.stringify({ ...meta, files: files.length }));
+  for (const file of files) data.append("file", file);
   return api("item", data);
+}
+async function getPrivate(path) {
+  const response = await fetch("/api/" + path);
+  if (!response.ok) throw Error(da.denied);
+  return response.json();
+}
+async function listDevices(form) {
+  const picker = form.elements.device;
+  const hint = $(".device-hint", form);
+  picker.replaceChildren();
+  hint.textContent = da.loading;
+  try {
+    const { devices, current } = await getPrivate("devices");
+    picker.add(new Option(da.chooseDevice, ""));
+    for (const d of devices) picker.add(new Option(d.name, d.id));
+    hint.textContent = devices.length
+      ? da.thisDevice + " " + current
+      : da.noDevices;
+  } catch (e) {
+    hint.textContent = da.network;
+  }
+}
+async function renameDevice() {
+  const { name, current } = await getPrivate("devices");
+  modal(
+    "rename",
+    form(
+      `<p>${esc(current)}</p>` +
+        field("name", "deviceName", name, 'required maxlength="40"'),
+    ),
+    (v) => mutate("rename", v, "account"),
+  );
 }
 function send(source = {}) {
   const clip = source.kind === "clip",
-    request = source.kind === "request";
+    request = source.kind === "request",
+    snapshot = source.note || source.clip;
   const content = request
-    ? `<p>${da.requestHint}</p>`
-    : source.note || source.clip
+    ? `<p>${da.requestHint}</p>` +
+      field("name", "requestName", "", 'maxlength="50"')
+    : snapshot
       ? ""
       : uploadBox() + area();
+  const mode =
+    request || clip
+      ? ""
+      : select(
+          "kind",
+          {
+            link: "publicLink",
+            ...(!snapshot ? { qr: "autoQr" } : {}),
+            device: "device",
+            user: "user",
+            code: "code",
+          },
+          "link",
+          "via",
+        ) +
+        field("recipient", "recipient", "", "autocomplete='off'") +
+        `<label hidden>${da.device}<select name="device"></select><small class="device-hint"></small></label>
+  <small class="qr-hint" hidden></small>`;
   const options = clip
     ? ""
-    : (request
-        ? ""
-        : select(
-            "kind",
-            { link: "publicLink", user: "user", code: "code" },
-            "link",
-            "via",
-          ) + field("recipient", "recipient", "", 'autocomplete="off"')) +
-      field(
+    : field(
         "password",
         "passwordOpt",
         "",
-        'type="password" autocomplete="new-password"',
-      ) +
-      check("once");
+        "type='password' autocomplete='new-password'",
+      ) + check("once");
   modal(
     clip ? "newClip" : request ? "request" : source.note ? "snapshot" : "send",
     form(
-      content + ttlPicker() + options,
+      mode + content + ttlPicker(request) + options,
       clip ? "save" : request ? "createLink" : "send",
     ),
-    async (v) => {
-      const { file, ...values } = v;
-      const meta = { ...values, ...source, ttl: +v.ttl, once: !!v.once };
-      if (
-        !request &&
-        !source.clip &&
-        !source.note &&
-        !v.body?.trim() &&
-        !file?.name
-      )
+    async (values, f) => {
+      const files = [...(f.elements.file?.files || [])];
+      delete values.file;
+      const meta = {
+        ...values,
+        ...source,
+        ttl: +values.ttl,
+        once: !!values.once,
+      };
+      if (!request && !snapshot && !values.body?.trim() && !files.length)
         throw Error(da.choose);
-      const result = await createItem(meta, file);
+      const auto = meta.kind === "qr";
+      const tryDirect = auto && !meta.password && !meta.once && !meta.ttl;
+      if (auto) {
+        if (tryDirect && (await directQR(meta.body, files))) return;
+        meta.kind = "link";
+        meta.ttl ||= 86400;
+      }
+      const result = await createItem(meta, files);
       if (clip) return refresh();
-      detail({ ...result, kind: meta.kind });
+      detail({
+        ...result,
+        kind: meta.kind,
+        auto,
+        overflow: tryDirect && files.length < 2,
+      });
     },
   );
   const f = $("form", dialog);
-  if (f.elements.kind) {
-    const sync = () => {
-      const kind = f.elements.kind.value;
-      f.elements.recipient.parentElement.hidden = kind !== "user";
-      f.elements.recipient.required = kind === "user";
-      f.elements.ttl.parentElement.hidden = kind === "code";
-      $("button[type=submit]", f).textContent =
-        da[
-          kind === "code"
-            ? "createCode"
-            : kind === "user"
-              ? "send"
-              : "createLink"
-        ];
+  const { kind, ttl, recipient, device, once, password } = f.elements;
+  if (request) {
+    once.onchange = () => {
+      ttl.options[0].disabled = once.checked;
+      if (once.checked && ttl.value === "0") ttl.value = "86400";
     };
-    f.elements.kind.onchange = sync;
-    sync();
   }
-}
-async function renderQR(body, target) {
-  const blob = await api("qr", { body }, true);
-  if (!target.isConnected) return;
-  const url = URL.createObjectURL(blob);
-  target.innerHTML = `<img alt="${da.qr}" src="${url}"><a href="${url}" download="PocketKit.svg">${da.download}</a>`;
-  $("img", target).onload = () => {
-    setTimeout(() => URL.revokeObjectURL(url), 600000);
+  if (!kind) return;
+  const direct = new Option(da.directIfFits, "0");
+  let previous = "",
+    chosenTTL = false;
+  ttl.addEventListener("input", () => {
+    chosenTTL = ttl.value !== "0";
+  });
+  f.updateMode = () => {
+    const k = kind.value;
+    recipient.parentElement.hidden = recipient.disabled = k !== "user";
+    recipient.required = k === "user";
+    device.parentElement.hidden = device.disabled = k !== "device";
+    device.required = k === "device";
+    if (k === "device" && previous !== k) listDevices(f);
+    ttl.parentElement.hidden = k === "code";
+    if (k === "qr" && previous !== k) {
+      const original = ttl.value;
+      ttl.prepend(direct);
+      ttl.value = chosenTTL ? original : "0";
+    } else if (k !== "qr" && previous === "qr") {
+      const fallback = ttl.value === "0";
+      direct.remove();
+      if (fallback) ttl.value = "86400";
+    }
+    const hint = $(".qr-hint", f);
+    hint.hidden = k !== "qr";
+    if (k === "qr") {
+      const locked = once.checked || !!password.value;
+      direct.disabled = locked;
+      if (locked && ttl.value === "0") ttl.value = "86400";
+      hint.textContent =
+        ttl.value !== "0"
+          ? da.linkQrHint
+          : f.elements.file.files.length > 1
+            ? da.qrZip
+            : da.qrHint;
+    }
+    $("button[type=submit]", f).textContent =
+      da[
+        {
+          link: "createLink",
+          device: "send",
+          user: "send",
+          code: "createCode",
+          qr: "generateQr",
+        }[k]
+      ];
+    previous = k;
   };
+  for (const el of [kind, ttl, once, password])
+    el.addEventListener("input", f.updateMode);
+  f.updateMode();
 }
 function poll(fn) {
   const run = () =>
@@ -564,7 +694,7 @@ function poll(fn) {
 }
 function detail(d) {
   const id = +d.id;
-  const expires = `<small>${da.expires} ${formatDate(d.expires)}</small>`;
+  const expires = `<small>${+d.expires > 253402300799 ? da.untilRevoked : da.expires + " " + formatDate(d.expires)}</small>`;
   if (d.kind === "code") {
     modal(
       "code",
@@ -595,13 +725,13 @@ function detail(d) {
         };
       }
     });
-  } else if (d.kind === "user") {
+  } else if (d.kind === "user" || d.kind === "device") {
     modal("sent", expires);
   } else {
     const url = shareURL(d.key);
     modal(
       "newLink",
-      `<div class="stack">${field("url", "link", url, "readonly")}${button("copyLink", "copy", "copyLink", "primary")}<div class="qr"></div>${expires}</div>`,
+      `<div class="stack">${d.auto ? "<p>" + (d.overflow ? da.qrOverflow + " " : "") + da.linkQrResult + "</p>" : ""}${field("url", "link", url, "readonly")}${button("copyLink", "copy", "copyLink", "primary")}<div class="qr"></div>${expires}</div>`,
     );
     $("dialog [data-do=copyLink]").onclick = (e) => {
       e.stopPropagation();
@@ -610,33 +740,42 @@ function detail(d) {
     $("dialog input").onclick = (e) => e.target.select();
     renderQR(url, $(".qr")).catch(report);
   }
-  if (["shares", "home"].includes(page)) onExit = refresh;
+  if (["shares", "home", "inbox"].includes(page)) onExit = refresh;
 }
 function claimForm(root) {
-  root.innerHTML = form(
-    field(
-      "code",
-      "enterCode",
-      "",
-      'inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"',
-    ),
-    "receive",
-  );
+  root.innerHTML =
+    form(
+      field(
+        "code",
+        "enterCode",
+        "",
+        "required maxlength='4096' autocomplete='one-time-code' spellcheck='false' autocapitalize='off'",
+      ),
+      "receive",
+    ) +
+    `<div class="receive-tools">${button("scan", "qr", "scan")}${button("pasteLink", "clipboard", "pasteLink")}</div>`;
   bind($("form", root), async (v) => {
-    const { key } = await api("share", { op: "claim", ...v });
-    location.assign("/s/" + key);
+    const input = v.code.trim();
+    if (/^\d{6}$/.test(input)) {
+      const { key } = await api("share", { op: "claim", code: input });
+      location.assign("/s/" + key);
+      return;
+    }
+    const link = localShare(input);
+    if (!link) throw Error(da.notShare);
+    location.assign(link);
   });
   $("input", root).focus();
 }
 function receive() {
   modal(
     "receive",
-    '<div id="claim"></div><div class="menu">' +
-      button("request", "link") +
-      '<a href="/shares">' +
+    '<div id="claim"></div><div class="menu"><a href="/inbox">' +
       icon("receive") +
-      da.incoming +
-      "</a></div>",
+      da.deliveries +
+      "</a>" +
+      button("request", "link") +
+      "</div>",
   );
   claimForm($("#claim"));
 }
@@ -688,9 +827,10 @@ function guest(root) {
       root.innerHTML =
         `<h1>${da.requestTitle}</h1>` +
         form(uploadBox() + passwordInput(d.locked === "true"), "upload");
-      bind($("form", root), async (v) => {
-        if (!v.file.name) throw Error(da.choose);
-        await createItem({ key: d.key, password: v.password }, v.file);
+      bind($("form", root), async (v, f) => {
+        const files = [...f.elements.file.files];
+        if (!files.length) throw Error(da.choose);
+        await createItem({ key: d.key, password: v.password }, files);
         root.textContent = da.uploadDone;
       });
       break;
@@ -820,11 +960,13 @@ async function action(b) {
     case "profile":
       return menu("profile", [
         ...(admin ? [["admin", "user", "/admin"]] : []),
+        ["rename", "device"],
         ["logout", "logout"],
         ["all", "lock"],
       ]);
     case "more":
       return menu("more", [
+        ["deliveries", "receive", "/inbox"],
         ["shares", "swap", "/shares"],
         ["shortcuts", "grid", "/shortcuts"],
         ["tools", "tool", "/tools"],
@@ -874,8 +1016,7 @@ async function action(b) {
       return account(op, row);
     case "removeFile": {
       const input = $(".drop input");
-      input.value = "";
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+      setBatch(input, []);
       break;
     }
     case "send":
@@ -889,6 +1030,23 @@ async function action(b) {
       return send({ note: id });
     case "receive":
       return receive();
+    case "scan":
+      return scan();
+    case "pasteLink": {
+      const target = $("input[name=code]");
+      try {
+        target.value = await navigator.clipboard.readText();
+      } catch {
+        target.focus();
+        throw Error(da.manualPaste);
+      }
+      target.focus();
+      return;
+    }
+    case "rename":
+      return renameDevice();
+    case "dismiss":
+      return mutate("dismiss", { id }, "share");
     case "take":
       modal("receive", '<div id="take"></div>');
       return take($("#take"), d);
@@ -949,8 +1107,18 @@ async function action(b) {
     case "calc":
       return calculator();
     case "qr":
-      return modal("qr", form(area(), "new") + '<div class="qr"></div>', (v) =>
-        renderQR(v.body, $(".qr")),
+      return modal(
+        "qr",
+        form(area() + "<small>" + da.qrHint + "</small>", "generateQr"),
+        async (v) => {
+          if (await directQR(v.body, [])) return;
+          const result = await createItem({
+            kind: "link",
+            body: v.body,
+            ttl: 86400,
+          });
+          detail({ ...result, kind: "link", auto: true, overflow: true });
+        },
       );
   }
 }
@@ -1036,18 +1204,20 @@ for (const el of $$("[data-ago]")) {
     minutes >= 1440 ? "day" : minutes >= 60 ? "hour" : "minute",
   );
 }
-for (const el of $$("[data-bytes]")) {
-  let size = Number(el.dataset.bytes),
-    i = 0;
+function formatBytes(size) {
+  let i = 0;
   while (size >= 1024 && i < 4) {
     i++;
     size /= 1024;
   }
-  el.textContent =
+  return (
     size.toLocaleString("da-DK", { maximumFractionDigits: 1 }) +
     " " +
-    ["B", "KiB", "MiB", "GiB", "TiB"][i];
+    ["B", "KiB", "MiB", "GiB", "TiB"][i]
+  );
 }
+for (const el of $$("[data-bytes]"))
+  el.textContent = formatBytes(Number(el.dataset.bytes));
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 window.addEventListener("pageshow", (e) => {
@@ -1057,8 +1227,29 @@ document.addEventListener("visibilitychange", () => {
   if (
     !document.hidden &&
     !dialog.open &&
-    ["clipboard", "shares", "tasks"].includes(page) &&
+    ["clipboard", "shares", "inbox", "tasks"].includes(page) &&
     !$("input:focus")
   )
     refresh();
 });
+
+// Poll only a count and the latest delivery ID, never the contents of transfers.
+const bell = $(".bell");
+if (bell) {
+  let latest = Number(bell.dataset.newest);
+  setInterval(async () => {
+    if (document.hidden || dialog.open) return;
+    try {
+      const { newest, count } = await getPrivate("inbox");
+      if (document.hidden || dialog.open) return;
+      const changed = newest !== latest || count !== Number(bell.dataset.count);
+      if (changed && page === "inbox" && !$("input:focus")) return refresh();
+      if (newest > latest) notify(da.newDelivery);
+      latest = newest;
+      bell.dataset.count = count;
+      $("i", bell).hidden = !count;
+    } catch {
+      /* A lost connection should not interrupt editing. */
+    }
+  }, 10000);
+}

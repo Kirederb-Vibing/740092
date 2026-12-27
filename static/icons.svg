@@ -42,4 +42,5 @@
 <symbol id="calc" viewBox="0 0 24 24"><path d="M5 2H19V22H5ZM8 6H16M9 11H9.1M15 11H15.1M9 16H9.1M15 16H15.1"/></symbol>
 <symbol id="logout" viewBox="0 0 24 24"><path d="M10 4H4V20H10M9 12H22L17 7M22 12 17 17"/></symbol>
 <symbol id="refresh" viewBox="0 0 24 24"><path d="M3 12A9 9 0 0 1 20 8L21 3M20 8H15M21 12A9 9 0 0 1 4 16L3 21M4 16H9"/></symbol>
+<symbol id="device" viewBox="0 0 24 24"><path d="M10 17H4Q2 17 2 15V5Q2 3 4 3H18Q20 3 20 5V6M8 17V21M5 21H10M14 9H22V22H14ZM17 19H19"/></symbol>
 </svg>

@@ -2,6 +2,7 @@ mod auth;
 mod items;
 mod organize;
 mod pages;
+mod uploads;
 
 use askama::Template;
 use auth::{User, current};
@@ -239,6 +240,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/auth", post(auth::login))
         .route("/api/account", post(auth::account))
+        .route("/api/devices", get(auth::devices))
+        .route("/api/inbox", get(pages::inbox_status))
         .route("/api/edit", post(organize::edit))
         .route("/api/item", post(items::create).layer(DefaultBodyLimit::disable()))
         .route("/api/share", post(items::share))

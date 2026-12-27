@@ -36,6 +36,7 @@ jobs:
           cargo test --locked
           cargo build --locked
           "$RUNNER_TEMP/test/bin/python" tests/smoke.py
+          "$RUNNER_TEMP/test/bin/python" tests/transfers.py
 
   image:
     needs: check

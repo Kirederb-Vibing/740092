@@ -10,6 +10,10 @@ pub struct User {
     pub disabled: bool,
     pub quota: i64,
     pub cap: i64,
+    #[sqlx(default)]
+    pub device_id: String,
+    #[sqlx(default)]
+    pub device_name: String,
 }
 
 fn cookie(app: &Config) -> &'static str {
@@ -28,7 +32,7 @@ fn session<'a>(app: &Config, h: &'a HeaderMap) -> Result<&'a str> {
 }
 pub async fn current(app: &Config, h: &HeaderMap) -> Result<User> {
     query_as(
-        "SELECT users.* FROM users JOIN sessions ON uid=users.id WHERE token=? AND
+        "SELECT users.*,device_id,device_name FROM users JOIN sessions ON uid=users.id WHERE token=? AND
           expires>unixepoch() AND NOT disabled",
     )
     .bind(session(app, h)?)
@@ -121,7 +125,57 @@ fn response(app: &Config, value: &str, age: i64) -> Response {
     )
         .into_response()
 }
-pub async fn login(State(app): State<App>, Json(i): Json<Input>) -> Result<Response> {
+fn device_label(headers: &HeaderMap) -> String {
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    let os = ["iPad", "iPhone", "Android", "Windows", "Macintosh", "Linux"]
+        .into_iter()
+        .find(|os| ua.contains(os))
+        .unwrap_or(t("device"));
+    let browser = [
+        ("Edg/", "Edge"),
+        ("Firefox", "Firefox"),
+        ("FxiOS", "Firefox"),
+        ("Chrome", "Chrome"),
+        ("CriOS", "Chrome"),
+        ("Safari", "Safari"),
+    ]
+    .into_iter()
+    .find(|(k, _)| ua.contains(k))
+    .map(|(_, v)| v);
+    browser.map_or_else(|| os.to_owned(), |b| format!("{os} · {b}"))
+}
+impl User {
+    pub fn label(&self) -> String {
+        let name = if self.device_name.is_empty() {
+            t("device")
+        } else {
+            &self.device_name
+        };
+        format!("{} · {}", name, &self.device_id[..4])
+    }
+}
+pub async fn devices(State(app): State<App>, h: HeaderMap) -> Api {
+    let u = current(&app, &h).await?;
+    let devices: Vec<User> = query_as(
+        "SELECT users.*,device_id,device_name FROM sessions JOIN users ON users.id=uid
+         WHERE uid=? AND expires>unixepoch() AND device_id!=? ORDER BY expires DESC",
+    )
+    .bind(u.id)
+    .bind(&u.device_id)
+    .fetch_all(&app.db)
+    .await?;
+    let devices = devices
+        .iter()
+        .map(|d| json!({"id":d.device_id, "name":d.label()}))
+        .collect::<Vec<_>>();
+    Ok(Json(
+        json!({"current":u.label(), "name":u.device_name, "devices":devices}),
+    ))
+}
+pub async fn login(State(app): State<App>, h: HeaderMap, Json(i): Json<Input>) -> Result<Response> {
     app.limit("login", 10, 60)?;
     valid_name(&i.name)?;
     let (mut tx, uid) = if i.op == "setup" {
@@ -159,10 +213,12 @@ pub async fn login(State(app): State<App>, Json(i): Json<Input>) -> Result<Respo
     };
     let key = token();
     let age = 30 * 86400;
-    query("INSERT INTO sessions VALUES(?,?,?)")
+    query("INSERT INTO sessions(token,uid,expires,device_id,device_name) VALUES(?,?,?,?,?)")
         .bind(&key)
         .bind(uid)
         .bind(now() + age)
+        .bind(token())
+        .bind(device_label(&h))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -178,6 +234,15 @@ pub async fn account(State(app): State<App>, h: HeaderMap, Json(i): Json<Input>)
             .execute(&app.db)
             .await?;
         return Ok(response(&app, "", 0));
+    }
+    if i.op == "rename" {
+        query("UPDATE sessions SET device_name=? WHERE uid=? AND device_id=?")
+            .bind(required(&i.name, 100)?)
+            .bind(u.id)
+            .bind(&u.device_id)
+            .execute(&app.db)
+            .await?;
+        return ok().map(IntoResponse::into_response);
     }
     if !u.admin {
         return Err(DENIED);

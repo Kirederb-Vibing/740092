@@ -21,7 +21,7 @@
 <link rel="icon" href="/static/logo.svg"><link rel="apple-touch-icon" href="/static/192.png">
 <link rel="manifest" href="/static/manifest.webmanifest">
 <link rel="stylesheet" href="/static/app.css">
-<script defer src="/static/da.js"></script><script defer src="/static/app.js"></script>
+<script defer src="/static/da.js"></script><script defer src="/static/qr.js"></script><script defer src="/static/app.js"></script>
 </head>
 <body data-page="{{ page }}" data-admin="{{ user.admin }}">
 {% if user.id==0 %}
@@ -57,7 +57,7 @@
 {% call logo() %}
 <nav aria-label="{{ crate::t("menu") }}">
 {% for (name,ic,url) in self.navigation() %}
-<a href="{{ url }}" {% if page==name %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>
+<a href="{{ url }}" {% if page==name || (name=="deliveries" && page=="inbox") %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>
 {% endfor %}
 </nav>
 <div class="storage"><h3>{% call icon("storage") %}{{ crate::t("storage") }}</h3>
@@ -69,7 +69,7 @@
 <div class="mobile">{% call logo() %}</div>
 <form role="search" action="/search">{% call icon("search") %}<input type="search" aria-label="{{ crate::t("search") }}" name="q" value="{{ q }}" maxlength="150" placeholder="{{ crate::t("searchHint") }}"><kbd>⌘ K</kbd></form>
 <div class="mobile">{% call button("search","search","search") %}</div>
-<a class="plain bell" href="/shares" aria-label="{{ crate::t("incoming") }}">{% call icon("bell") %}{% if counts.3>0 %}<i></i>{% endif %}</a>
+<a class="plain bell" href="/inbox" data-count="{{ counts.3 }}" data-newest="{{ newest }}" aria-label="{{ crate::t("deliveries") }}">{% call icon("bell") %}<i {% if counts.3==0 %}hidden{% endif %}></i></a>
 <button class="profile" data-do="profile"><span class="avatar">{{ self.initial() }}</span><span>{{ user.name }}</span>{% call icon("down") %}</button>
 </div>
 <main class="content">
@@ -81,6 +81,7 @@
 {% when "clipboard" %}{% call add("clip","newClip") %}
 {% when "shortcuts" %}{% call add("shortcut","newShortcut") %}
 {% when "admin" %}{% call add("user","newUser") %}
+{% when "inbox" %}<button class="primary" data-do="receive">{% call icon("receive") %}{{ crate::t("receive") }}</button>
 {% when "shares" %}{% call button("refresh","refresh","refresh") %}
 {% when "search" %}<span class="truncate">{{ q }}</span>
 {% else %}{% endmatch %}
@@ -138,7 +139,7 @@
 </div>
 <nav class="bottom">
 {% for (name,ic,url) in self.navigation() %}
-{% if name!="tools" && name!="shortcuts" && name!="shares" %}<a href="{{ url }}" {% if page==name %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>{% endif %}
+{% if name!="tools" && name!="deliveries" && name!="shortcuts" && name!="shares" %}<a href="{{ url }}" {% if page==name || (name=="deliveries" && page=="inbox") %}aria-current="page"{% endif %}>{% call icon(ic) %}{{ crate::t(name) }}</a>{% endif %}
 {% endfor %}
 <button data-do="more">{% call icon("more") %}{{ crate::t("more") }}</button>
 </nav>
