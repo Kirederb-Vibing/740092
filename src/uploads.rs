@@ -13,7 +13,10 @@ fn filename(field: &Field<'_>) -> Result<String> {
     }
     let raw = field.file_name().ok_or(BAD)?.rsplit(['/', '\\']).next().unwrap_or("");
     let mut name = String::new();
-    for c in raw.chars().filter(|c| !c.is_control()) {
+    for c in raw
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
         if name.len() + c.len_utf8() > 200 {
             break;
         }

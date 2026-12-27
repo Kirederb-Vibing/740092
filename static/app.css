@@ -10,7 +10,7 @@
   --tint: #eaf1ff;
   --hover: #f1f4f9;
   --red: #ba3040;
-  --amber: #a96906;
+  --amber: #905700;
   --yellow: #fff3d4;
   --green: #087968;
   --mint: #dcf7ee;
@@ -124,6 +124,7 @@ a {
   border: 0;
   text-decoration: none;
   min-height: 44px;
+  min-width: 44px;
   font-weight: 500;
   transition:
     background 0.12s,
@@ -247,7 +248,7 @@ textarea:focus,
 input::placeholder,
 textarea::placeholder {
   color: var(--muted);
-  opacity: 0.88;
+  opacity: 1;
 }
 textarea {
   min-height: 110px;
@@ -453,7 +454,7 @@ aside,
   width: 26px;
 }
 .content {
-  padding: 18px var(--pad) 150px;
+  padding: 18px var(--pad) calc(150px + env(safe-area-inset-bottom));
   max-width: 1160px;
   margin: auto;
 }
@@ -601,6 +602,12 @@ section.card > header button,
   font-size: 13px;
   gap: 3px;
   color: var(--accent);
+}
+section[data-list] > header button {
+  flex-shrink: 0;
+}
+section[data-list] > header h2 {
+  margin-right: auto;
 }
 section.card > header button:last-child {
   margin-right: -10px;
@@ -767,6 +774,18 @@ dialog form {
 }
 .bar > * {
   flex: 1;
+}
+.bar.member span,
+#users .entry strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bar.member .plain {
+  flex: 0 0 44px;
+}
+#users [data-do="disable"],
+#users [data-do="enable"] {
+  flex-shrink: 0;
 }
 .bar small {
   flex: 1;
@@ -995,7 +1014,7 @@ dialog .toast {
     width: 17px;
   }
   .content {
-    padding: 24px 24px 140px;
+    padding: 24px 24px calc(140px + env(safe-area-inset-bottom));
   }
   .columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1095,7 +1114,7 @@ dialog .toast {
   }
   [role="search"] input {
     font-size: 14px;
-    min-height: 42px;
+    min-height: 44px;
   }
   [role="search"] .icon {
     width: 18px;

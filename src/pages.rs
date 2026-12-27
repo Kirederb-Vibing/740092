@@ -265,7 +265,7 @@ pub async fn page(
     (p.counts.3, p.newest) = inbox_counts(db, &p.user).await?;
     let home = page == "home";
     let searching = page == "search";
-    if search.q.len() > 150 {
+    if search.q.chars().count() > 150 {
         return Err(BAD);
     }
     p.q = search.q;

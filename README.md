@@ -48,7 +48,7 @@ docker compose up -d --no-build --pull never
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| SETUP_TOKEN | required by Compose | Random first-run secret, minimum 16 bytes |
+| SETUP_TOKEN | required by Compose | Random first-run secret, minimum 16 bytes. An empty database will not start with a missing or shorter token. |
 | POCKETKIT_IMAGE | pocketkit:0.1.0 | Compose image name and tag |
 | QUOTA_MB | 1024 | Initial logical storage quota per account in MiB |
 | UPLOAD_MB | 100 | Initial maximum item size in MiB |
@@ -105,7 +105,7 @@ docker compose up -d
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Verify login and a private file, then revoke restored sessions and any links that should no longer work. Back up before upgrades and use `docker compose up -d --build` with the new source. Avoid `docker compose down -v` as it deletes volumes.
+For the Pangolin file, pull the original image instead of building and replace the loopback health URL with the public HTTPS address ending in `/health`. Verify login and a private file, then revoke restored sessions and any links that should no longer work. Back up before upgrades and use `docker compose up -d --build` with the new source. Avoid `docker compose down -v` as it deletes volumes.
 
 ## Native development and tests
 
@@ -127,8 +127,10 @@ The optional integration tests launch disposable instances on 127.0.0.1 port 391
 ```sh
 python tests/smoke.py
 python tests/transfers.py
+python tests/audit.py
 python tests/browser.py
 python tests/transfer_browser.py
+python tests/audit_browser.py
 ```
 
 After building or loading the container image, run `python tests/container.py` to check the non-root deployment, 8 MiB transfers, restart, backup and restore. It uses port 39125 and removes only its disposable, randomly named Compose projects and test volumes.

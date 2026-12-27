@@ -214,6 +214,7 @@
   "copyPrivate": "Kopiér privat filadresse",
   "fileNote": "Opret note med privat filadresse",
   "expiresFile": "Den private filadresse udløber",
+  "previewError": "Billedet kunne ikke vises. Hent filen i stedet.",
   "fileTooLarge": "Filen er for stor til at blive vist her. Hent den i stedet.",
   "removeFile": "Fjern fil",
   "lose": "Kassér ændringer",

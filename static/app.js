@@ -21,7 +21,8 @@ const plain = (action, ic, label = action) =>
 const field = (name, label = name, value = "", attrs = "required") =>
   `<label>${da[label]}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const area = (value = "", hint = "bodyHint") =>
-  `<textarea name="body" aria-label="${da.text}" placeholder="${da[hint]}">${esc(value)}</textarea>`;
+  `<textarea name="body" aria-label="${da.text}" placeholder="${da[hint]}">
+${esc(value)}</textarea>`;
 const check = (name, checked = false) =>
   `<label class="inline"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${da[name]}</label>`;
 const select = (name, options, selected, label = name) =>
@@ -51,6 +52,7 @@ const listPicker = () =>
 let toastTimer,
   pollTimer,
   onExit,
+  reloadOnClose = false,
   dirty = false;
 function notify(msg) {
   clearTimeout(toastTimer);
@@ -141,6 +143,10 @@ async function closeDialog() {
   clearInterval(pollTimer);
   dialog.close();
   dialog.replaceChildren();
+  if (reloadOnClose) {
+    reloadOnClose = false;
+    refresh();
+  }
 }
 dialog.oncancel = (e) => {
   e.preventDefault();
@@ -209,7 +215,7 @@ function note(row, initial = "") {
     pending;
   async function flush() {
     clearTimeout(timer);
-    if (pending) await pending;
+    while (pending) await pending;
     const values = valueOf(f),
       next = JSON.stringify(values);
     if (
@@ -225,6 +231,9 @@ function note(row, initial = "") {
         id = res.id;
         version = res.version;
         saved = next;
+        // Nested dialogs (sharing, conversion, deletion) replace the editor.
+        // Refresh its rendered version even if the nested action is cancelled.
+        reloadOnClose = true;
         dirty = JSON.stringify(valueOf(f)) !== next;
         status.textContent = dirty ? da.saving : da.saved;
       })
@@ -241,23 +250,19 @@ function note(row, initial = "") {
     clearTimeout(timer);
     timer = setTimeout(() => flush().catch(report), 750);
   };
-  onExit = async () => {
-    await flush();
-    if (id) refresh();
-  };
+  onExit = flush;
   $(".bar", f).onclick = async (e) => {
     const op = e.target.closest("button")?.dataset.do;
     if (!op) return;
     try {
       if (op === "trashNote") {
         clearTimeout(timer);
-        if (pending) await pending;
+        while (pending) await pending;
+        if (f.elements.title.value.trim() || f.elements.body.value.trim())
+          await flush();
         dirty = false;
-        if (!id) {
-          dialog.close();
-          return;
-        }
-        confirmAction("delete", () => mutate("deleteNote", { id }));
+        if (!id) return closeDialog();
+        confirmAction("delete", () => mutate("deleteNote", { id, version }));
         return;
       }
       await flush();
@@ -318,7 +323,7 @@ function invite(b) {
         names
           .map(
             (n) =>
-              `<div class="bar">${esc(n)}${plain("remove", "close", "remove")}</div>`,
+              `<div class="bar member"><span>${esc(n)}</span>${plain("remove", "close", "remove")}</div>`,
           )
           .join(""),
       "invite",
@@ -522,6 +527,7 @@ async function createItem(meta, files = []) {
 }
 async function getPrivate(path) {
   const response = await fetch("/api/" + path);
+  if (response.status === 403 && !dirty) location.replace("/");
   if (!response.ok) throw Error(da.denied);
   return response.json();
 }
@@ -683,12 +689,30 @@ function send(source = {}) {
     el.addEventListener("input", f.updateMode);
   f.updateMode();
 }
-function poll(fn) {
-  const run = () =>
-    fn().catch((err) => {
-      clearInterval(pollTimer);
-      report(err);
-    });
+function poll(root, fn) {
+  let running = false;
+  const run = async () => {
+    if (running || !root.isConnected) return;
+    running = true;
+    try {
+      await fn();
+    } catch (err) {
+      if (!root.isConnected) return;
+      if (err.status === 404 || err.status === 403) {
+        clearInterval(pollTimer);
+        root.innerHTML = `<p role="status">${esc(err.message)}</p>`;
+        if (page === "public")
+          root.insertAdjacentHTML(
+            "beforeend",
+            `<a href="/receive">${da.receive}</a>`,
+          );
+      } else {
+        report(err);
+      }
+    } finally {
+      running = false;
+    }
+  };
   pollTimer = setInterval(run, 3000);
   run();
 }
@@ -701,7 +725,7 @@ function detail(d) {
       `<div class="stack"><div class="number">${esc(d.code)}</div>${expires}<p>${da.codeHint}</p><div id="approval"></div></div>`,
     );
     const box = $("#approval");
-    poll(async () => {
+    poll(box, async () => {
       const state = await api("share", { op: "watch", id });
       if (!box.isConnected) return;
       if (state.approved) {
@@ -740,7 +764,7 @@ function detail(d) {
     $("dialog input").onclick = (e) => e.target.select();
     renderQR(url, $(".qr")).catch(report);
   }
-  if (["shares", "home", "inbox"].includes(page)) onExit = refresh;
+  if (["shares", "home", "inbox"].includes(page)) reloadOnClose = true;
 }
 function claimForm(root) {
   root.innerHTML =
@@ -804,6 +828,7 @@ function take(root, d) {
   root.innerHTML = form(passwordInput(d.locked === "true"), "get");
   bind($("form", root), async (v) => {
     const res = await api("share", { op: "take", key: d.key, ...v });
+    if (page === "inbox") reloadOnClose = true;
     if (res.download) {
       saveFile("/download/" + res.download, "");
       root.textContent = da.downloadReady;
@@ -818,7 +843,7 @@ function guest(root) {
       break;
     case "waiting":
       root.innerHTML = `<h1>${da.waiting}</h1><p>${da.waitHint}</p><div class="number">${esc(d.check)}</div>`;
-      poll(async () => {
+      poll(root, async () => {
         if ((await api("share", { op: "status", key: d.key })).approved)
           refresh();
       });
@@ -874,6 +899,7 @@ function calculator() {
     `<output>0</output><div class="keypad">${["C", "±", "%", "÷", 7, 8, 9, "×", 4, 5, 6, "−", 1, 2, 3, "+", 0, ",", "⌫", "="].map((k) => `<button>${k}</button>`).join("")}<button>${da.vatPlus}</button><button>${da.vatMinus}</button></div>`,
   );
   let value = "0",
+    awaitingOperand = false,
     prev = 0,
     op = "",
     replace = true;
@@ -887,6 +913,11 @@ function calculator() {
     if (e.target.tagName !== "BUTTON") return;
     const k = e.target.textContent,
       n = Number(value);
+    if (awaitingOperand && k in operations) {
+      op = k;
+      return;
+    }
+    awaitingOperand = k in operations;
     if (/^\d$/.test(k)) {
       value =
         replace || value === "0" ? k : value.length < 15 ? value + k : value;
@@ -896,7 +927,8 @@ function calculator() {
       if (!value.includes(".")) value += ".";
       replace = false;
     } else if (k === "⌫") {
-      value = value.slice(0, -1) || "0";
+      value = replace ? "0" : value.slice(0, -1) || "0";
+      replace = false;
       if (value === "-") value = "0";
     } else if (k === "C") {
       value = "0";
@@ -914,7 +946,7 @@ function calculator() {
         op = k === "=" ? "" : k;
       }
       value = String(+Number(value).toPrecision(13));
-      replace = true;
+      if (k !== "±") replace = true;
     }
     if (!Number.isFinite(+value)) {
       value = "0";
@@ -1101,6 +1133,11 @@ async function action(b) {
         img.src = url;
         root.prepend(img);
         img.onload = () => URL.revokeObjectURL(url);
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          img.remove();
+          if (root.isConnected) notify(da.previewError);
+        };
       }
       break;
     }

@@ -35,14 +35,18 @@ async fn list_access(tx: &mut Tx, list: i64, uid: i64) -> Result<i64> {
 pub async fn edit(State(app): State<App>, h: HeaderMap, Json(i): Json<Edit>) -> Api {
     let u = current(&app, &h).await?;
     let uid = u.id;
-    if i.body.len() > MAX_TEXT || i.title.len() > 300 || i.body.contains('\0') || i.title.contains('\0') {
+    if i.body.len() > MAX_TEXT || i.title.chars().count() > 300 || i.body.contains('\0') || i.title.contains('\0') {
         return Err(TOO_BIG);
     }
     let mut tx = app.write().await?;
+    auth::ensure_active(&mut tx, &u).await?;
     let mut payer = uid;
     let mut id = i.id;
     let mut version = 0;
-    let mut label = if i.title.is_empty() { i.body.as_str() } else { &i.title };
+    let label = match i.op.as_str() {
+        "list" | "shortcut" => i.title.as_str(),
+        _ => "",
+    };
     let mut deleting = false;
     match i.op.as_str() {
         "note" => {
@@ -74,7 +78,6 @@ pub async fn edit(State(app): State<App>, h: HeaderMap, Json(i): Json<Edit>) -> 
             }
         }
         "pin" => {
-            label = "";
             changed(
                 query("UPDATE notes SET pinned=NOT pinned WHERE id=? AND uid=?")
                     .bind(id)
@@ -190,7 +193,6 @@ pub async fn edit(State(app): State<App>, h: HeaderMap, Json(i): Json<Edit>) -> 
             }
         }
         "toggle" => {
-            label = "";
             changed(
                 query(
                     "UPDATE tasks SET done=NOT done,updated=unixepoch() WHERE id=? AND list IN(SELECT list
@@ -269,6 +271,16 @@ pub async fn edit(State(app): State<App>, h: HeaderMap, Json(i): Json<Edit>) -> 
             }
         }
         "deleteTask" | "deleteNote" | "deleteSnippet" | "deleteShortcut" | "deleteList" => {
+            if i.op == "deleteNote" && i.version != 0 {
+                let current: i64 = query_scalar("SELECT version FROM notes WHERE id=? AND uid=?")
+                    .bind(id)
+                    .bind(uid)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                if current != i.version {
+                    return Err(Error(Status::CONFLICT, "conflict"));
+                }
+            }
             let sql = match i.op.as_str() {
                 "deleteTask" => "DELETE FROM tasks WHERE id=? AND list IN(SELECT list FROM access WHERE uid=?)",
                 "deleteNote" => "DELETE FROM notes WHERE id=? AND uid=?",
@@ -281,7 +293,6 @@ pub async fn edit(State(app): State<App>, h: HeaderMap, Json(i): Json<Edit>) -> 
             };
             changed(query(sql).bind(id).bind(uid).execute(&mut *tx).await?.rows_affected())?;
             deleting = true;
-            label = "";
         }
         _ => return Err(BAD),
     }

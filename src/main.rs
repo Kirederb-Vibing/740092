@@ -207,10 +207,18 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
     sqlx::migrate!().run(&db).await?;
+    let setup = env::var("SETUP_TOKEN").unwrap_or_default();
+    if setup.len() < 16
+        && !query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users)")
+            .fetch_one(&db)
+            .await?
+    {
+        return Err("First run requires a random SETUP_TOKEN of at least 16 bytes".into());
+    }
     let app = Arc::new(Config {
         db,
         files,
-        setup: env::var("SETUP_TOKEN").unwrap_or_default(),
+        setup,
         secure: env::var("SECURE_COOKIE").as_deref() != Ok("false"),
         quota: limit_env("QUOTA_MB", 1024),
         cap: limit_env("UPLOAD_MB", 100),

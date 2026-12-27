@@ -40,6 +40,20 @@ pub async fn current(app: &Config, h: &HeaderMap) -> Result<User> {
     .await?
     .ok_or(DENIED)
 }
+// A password check, upload or wait for SQLite can outlive the session that began it.
+// Check again while holding the same write transaction as the protected operation.
+pub async fn ensure_active(tx: &mut Tx, user: &User) -> Result<()> {
+    query(
+        "SELECT 1 FROM sessions JOIN users ON sessions.uid=users.id
+           WHERE uid=? AND device_id=? AND expires>unixepoch() AND NOT disabled",
+    )
+    .bind(user.id)
+    .bind(&user.device_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(DENIED)?;
+    Ok(())
+}
 pub async fn hash(app: &Config, password: String) -> Result<String> {
     if password.is_empty() || password.len() > 512 {
         return Err(BAD);
@@ -179,6 +193,12 @@ pub async fn login(State(app): State<App>, h: HeaderMap, Json(i): Json<Input>) -
     app.limit("login", 10, 60)?;
     valid_name(&i.name)?;
     let (mut tx, uid) = if i.op == "setup" {
+        if query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users)")
+            .fetch_one(&app.db)
+            .await?
+        {
+            return Err(DENIED);
+        }
         if app.setup.len() < 16 || !bool::from(app.setup.as_bytes().ct_eq(i.setup.as_bytes())) {
             return Err(Error(Status::FORBIDDEN, "setupError"));
         }
@@ -259,6 +279,7 @@ pub async fn account(State(app): State<App>, h: HeaderMap, Json(i): Json<Input>)
         String::new()
     };
     let mut tx = app.write().await?;
+    ensure_active(&mut tx, &u).await?;
     match i.op.as_str() {
         "user" => {
             valid_name(&i.name)?;

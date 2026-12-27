@@ -215,6 +215,9 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
         expiry(ttl)?
     };
     let mut tx = app.write().await?;
+    if request.is_none() {
+        auth::ensure_active(&mut tx, &user).await?;
+    }
     if let Some(r) = &request {
         item.request_name = r.label();
         changed(
@@ -315,13 +318,7 @@ pub async fn create(State(app): State<App>, h: HeaderMap, mut multipart: Multipa
     } else {
         "sent"
     };
-    log_action(
-        &mut tx,
-        user.id,
-        action,
-        if item.path.is_empty() { "" } else { &item.name },
-    )
-    .await?;
+    log_action(&mut tx, user.id, action, "").await?;
     // Keep the file if commit is interrupted. Startup sweeps any orphan.
     guard.0 = None;
     tx.commit().await?;
@@ -379,6 +376,9 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
             }
             check_password(&app, &item, a.password).await?;
             let mut tx = app.write().await?;
+            if item.kind == "user" {
+                auth::ensure_active(&mut tx, &u).await?;
+            }
             let response = if item.path.is_empty() {
                 changed(
                     query("UPDATE items SET used=once WHERE id=? AND NOT used AND expires>unixepoch()")
@@ -390,11 +390,17 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
                 Json(json!({"body":item.body}))
             } else {
                 let ticket = token();
-                query("INSERT INTO tickets VALUES(?,?,unixepoch()+60)")
+                changed(
+                    query(
+                        "INSERT INTO tickets SELECT ?,id,unixepoch()+60 FROM items
+                               WHERE id=? AND NOT used AND expires>unixepoch()",
+                    )
                     .bind(&ticket)
                     .bind(item.id)
                     .execute(&mut *tx)
-                    .await?;
+                    .await?
+                    .rows_affected(),
+                )?;
                 Json(json!({"download":ticket}))
             };
             tx.commit().await?;
@@ -402,6 +408,19 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
         }
         _ => {
             let u = current(&app, &h).await?;
+            if a.op == "watch" {
+                let i: Item = query_as(
+                    "SELECT * FROM items WHERE uid=? AND id=? AND kind='code' AND expires>unixepoch() AND
+          NOT used",
+                )
+                .bind(u.id)
+                .bind(a.id)
+                .fetch_one(&app.db)
+                .await?;
+                return Ok(Json(json!({"check":i.check(),"approved":i.approved})));
+            }
+            let mut tx = app.write().await?;
+            auth::ensure_active(&mut tx, &u).await?;
             match a.op.as_str() {
                 "dismiss" => changed(
                     query(
@@ -412,7 +431,7 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
                     .bind(a.id)
                     .bind(u.id)
                     .bind(&u.device_id)
-                    .execute(&app.db)
+                    .execute(&mut *tx)
                     .await?
                     .rows_affected(),
                 )?,
@@ -421,21 +440,10 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
                         .bind(a.id)
                         .bind(u.id)
                         .bind(&u.device_id)
-                        .execute(&app.db)
+                        .execute(&mut *tx)
                         .await?
                         .rows_affected(),
                 )?,
-                "watch" => {
-                    let i: Item = query_as(
-                        "SELECT * FROM items WHERE uid=? AND id=? AND kind='code' AND expires>unixepoch() AND
-          NOT used",
-                    )
-                    .bind(u.id)
-                    .bind(a.id)
-                    .fetch_one(&app.db)
-                    .await?;
-                    return Ok(Json(json!({"check":i.check(),"approved":i.approved})));
-                }
                 "approve" | "reject" => changed(
                     query(
                         "UPDATE items SET approved=?,claim=CASE WHEN ? THEN claim ELSE NULL END WHERE uid=? AND
@@ -446,12 +454,13 @@ pub async fn share(State(app): State<App>, h: HeaderMap, Json(a): Json<Action>) 
                     .bind(u.id)
                     .bind(a.id)
                     .bind(a.check)
-                    .execute(&app.db)
+                    .execute(&mut *tx)
                     .await?
                     .rows_affected(),
                 )?,
                 _ => return Err(BAD),
             }
+            tx.commit().await?;
             ok()
         }
     }
@@ -499,6 +508,9 @@ pub async fn download(
     .bind(&u.device_id)
     .fetch_one(&mut *tx)
     .await?;
+    if item.kind == "user" {
+        auth::ensure_active(&mut tx, &u).await?;
+    }
     let response = stream(&app, &item).await?;
     tx.commit().await?;
     Ok(response)
